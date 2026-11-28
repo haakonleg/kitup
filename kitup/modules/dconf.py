@@ -65,17 +65,17 @@ def write(path: str | Mapping[str, Any], value: Any = gvariant.MISSING, *, state
     return ctx.changed(_set_keys(ctx, {path: value}))
 
 
-def read(paths: str | Iterable[str]) -> str | dict[str, str | None] | None:
+def read(paths: str | Iterable[str]) -> Any:
     """Read the effective value of one key, or several keys as a mapping.
 
-    A single path returns its canonical GVariant text, or ``None`` when the key
-    is unset. Several paths return one entry per path, preserving their order.
-    Values include defaults from the system databases.
+    A single path returns its parsed value, or ``None`` when the key is unset.
+    Several paths return one entry per path, preserving their order. Values
+    include defaults from the system databases.
     """
     ctx = current_context()
     if isinstance(paths, str):
         _require_key(paths)
-        return _read_key(ctx, paths)
+        return _parse_read(ctx, paths)
     if not isinstance(paths, Iterable):
         raise TaskFailed("dconf keys must be a path or an iterable of paths")
     requested = list(paths)
@@ -85,7 +85,7 @@ def read(paths: str | Iterable[str]) -> str | dict[str, str | None] | None:
         if not isinstance(path, str):
             raise TaskFailed("dconf key paths must be strings")
         _require_key(path)
-    return {path: _read_key(ctx, path) for path in requested}
+    return {path: _parse_read(ctx, path) for path in requested}
 
 
 def dump(directory: str = "/") -> str:
@@ -194,6 +194,14 @@ def _reset_key(ctx: TaskContext, path: str) -> CallResult:
 def _read_key(ctx: TaskContext, path: str, *, default: bool = False) -> str | None:
     command = ("read", "-d", path) if default else ("read", path)
     return _dconf(ctx, *command).strip() or None
+
+
+def _parse_read(ctx: TaskContext, path: str) -> Any | None:
+    """Read and parse one key, leaving ``None`` for an unset key."""
+    text = _read_key(ctx, path)
+    if text is None:
+        return None
+    return gvariant.parse_value(text, label="dconf")
 
 
 def _dconf(ctx: TaskContext, *argv: str) -> str:

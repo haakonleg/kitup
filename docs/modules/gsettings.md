@@ -56,11 +56,26 @@ gsettings.key("org.example", "icon-data", b"icon-data")
 gsettings.key("org.example", "optional-name", None)
 ```
 
+## `get(schema, key)`
+
+Read a key without changing anything. Returns `None` when the schema or key
+does not exist.
+
+Values use the Python types listed above, including `None` for a maybe key set
+to `nothing`. Types without a Python equivalent, such as variant keys, return a
+`Variant` that `key()` accepts unchanged.
+
+```python
+enabled = gsettings.get("org.gnome.shell", "enabled-extensions")
+scheme = gsettings.get("org.gnome.desktop.interface", "color-scheme")
+scale = gsettings.get("org.gnome.desktop.interface", "text-scaling-factor")
+```
+
 ## `variant(text)`
 
 Use verbatim GVariant text for a value that has no native Python mapping, such
 as a variant key or a dictionary whose values are variants. Variants are
-written in angle brackets, and the text must be valid for the key's type.
+written in angle brackets, and the text must match the key's type.
 
 ```python
 gsettings.key("org.example", "pinned-value", gsettings.variant("<42>"))

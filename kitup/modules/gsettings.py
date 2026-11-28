@@ -28,9 +28,7 @@ def key(schema: str, key: str, value: Any = gvariant.MISSING, *, state: State = 
     """Manage a gsettings key, or reset it to its schema default."""
     ctx = current_context()
     require_state(state, "gsettings")
-    require_text(schema, "gsettings schema")
-    require_text(key, "gsettings key")
-    gvariant.require_user_session(ctx, "gsettings")
+    _require_key_args(ctx, schema, key)
 
     if state == "absent":
         if value is not gvariant.MISSING:
@@ -55,6 +53,27 @@ def key(schema: str, key: str, value: Any = gvariant.MISSING, *, state: State = 
         return ctx.changed(call)
     ctx.run("gsettings", "set", schema, key, text, sudo=False)
     return ctx.changed(call)
+
+
+def get(schema: str, key: str) -> Any | None:
+    """Read a key as a parsed Python value, or ``None`` when it does not exist."""
+    ctx = current_context()
+    _require_key_args(ctx, schema, key)
+    # Force English diagnostics so an absent schema or key is recognizable.
+    result = ctx.probe("gsettings", "get", schema, key, sudo=False, env={"LC_ALL": "C"})
+    if result.returncode == 0:
+        return gvariant.parse_value(result.stdout.strip(), label="gsettings")
+    detail = gvariant.detail(result)
+    if detail.startswith(("No such schema", "No such key")):
+        return None
+    raise TaskFailed(f"gsettings {schema} {key}: {detail}")
+
+
+def _require_key_args(ctx: TaskContext, schema: str, key: str) -> None:
+    """Validate a schema and key name and reject running as root."""
+    require_text(schema, "gsettings schema")
+    require_text(key, "gsettings key")
+    gvariant.require_user_session(ctx, "gsettings")
 
 
 def _reset(ctx: TaskContext, schema: str, key: str) -> CallResult:

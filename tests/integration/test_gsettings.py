@@ -82,3 +82,22 @@ def test_native_and_variant_values_set_and_are_idempotent(tmp_path: Path, capsys
 
     assert run_kitup("apply", root) == 0
     assert "0 changed" in capsys.readouterr().out
+
+
+def test_get_parses_values_and_returns_none_for_missing_keys(tmp_path: Path) -> None:
+    root = write_bundle(
+        tmp_path / "get",
+        "gsettings_get",
+        f"""
+        from kitup.modules import gsettings
+
+        @task("read gsettings values")
+        def read_values():
+            assert gsettings.get({SCHEMA!r}, "example-uint") == 1
+            assert gsettings.get({SCHEMA!r}, "example-bytes") == b""
+            assert gsettings.get({SCHEMA!r}, "no-such-key") is None
+            assert gsettings.get("org.kitup.NoSuchSchema", "no-such-key") is None
+        """,
+    )
+
+    assert run_kitup("apply", root) == 0

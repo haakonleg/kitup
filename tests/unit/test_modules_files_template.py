@@ -7,8 +7,7 @@ from kitup.errors import TaskFailed
 from kitup.modules import files
 from kitup.registry import Bundle
 
-from .helpers import call_data, make_context, privileged_context, write_source
-from .helpers import template_context as context
+from .helpers import call_data, make_context, plain_output, privileged_context, write_source
 
 
 def bundle_context(tmp_path, *, vars=None, facts=None):
@@ -21,6 +20,18 @@ def bundle_context(tmp_path, *, vars=None, facts=None):
     return ctx, bundle_dir
 
 
+def template_context(tmp_path, *, vars=None, facts=None, dry_run=False, diff=False):
+    """Return a plain-output context for template rendering tests."""
+    return make_context(
+        tmp_path,
+        dry_run=dry_run,
+        diff=diff,
+        vars=vars,
+        facts=facts,
+        output=plain_output(),
+    )
+
+
 def test_template_renders_vars_facts_and_variables(tmp_path):
     source = tmp_path / "template.j2"
     write_source(
@@ -28,7 +39,7 @@ def test_template_renders_vars_facts_and_variables(tmp_path):
         'port={{ vars.SSH_PORT }}\nhost={{ vars["HOSTNAME"] }}\nfact={{ facts.hostname }}\nuser={{ user }}\n',
     )
     dest = tmp_path / "rendered.conf"
-    ctx = context(
+    ctx = template_context(
         tmp_path,
         vars=SimpleNamespace(SSH_PORT=2222, HOSTNAME="example"),
         facts={"hostname": "example"},
@@ -47,7 +58,7 @@ def test_template_is_idempotent(tmp_path):
     source = tmp_path / "template.j2"
     write_source(source, "value={{ vars.VALUE }}\n")
     dest = tmp_path / "rendered.conf"
-    ctx = context(tmp_path, vars=SimpleNamespace(VALUE=1))
+    ctx = template_context(tmp_path, vars=SimpleNamespace(VALUE=1))
 
     files.template(source, dest)
     files.template(source, dest)
@@ -58,7 +69,7 @@ def test_template_is_idempotent(tmp_path):
 
 
 def test_template_preserves_trailing_newlines(tmp_path):
-    context(tmp_path)
+    template_context(tmp_path)
     cases = [
         ("line\n", b"line\n", "literal"),
         ("{% if true %}line{% endif %}\n", b"line\n", "block-tag"),
@@ -89,7 +100,7 @@ def test_template_whitespace_controls(tmp_path):
         SimpleNamespace(name="first", enabled=True),
         SimpleNamespace(name="second", enabled=True),
     ]
-    context(tmp_path, vars=SimpleNamespace(plugins=plugins))
+    template_context(tmp_path, vars=SimpleNamespace(plugins=plugins))
 
     files.template(source, tmp_path / "plugins.zsh")
 
@@ -98,7 +109,7 @@ def test_template_whitespace_controls(tmp_path):
     # trim_blocks=False preserves the newline after a block tag.
     source = tmp_path / "preserve.j2"
     write_source(source, "{% if vars.ENABLED %}\nline\n{% endif %}\n")
-    context(tmp_path, vars=SimpleNamespace(ENABLED=True))
+    template_context(tmp_path, vars=SimpleNamespace(ENABLED=True))
 
     files.template(source, tmp_path / "preserve.out", trim_blocks=False)
 
@@ -107,7 +118,7 @@ def test_template_whitespace_controls(tmp_path):
     # lstrip_blocks strips leading whitespace before block tags.
     source = tmp_path / "lstrip.j2"
     write_source(source, "  {% if vars.ENABLED %}\nline\n  {% endif %}\n")
-    context(tmp_path, vars=SimpleNamespace(ENABLED=True))
+    template_context(tmp_path, vars=SimpleNamespace(ENABLED=True))
 
     files.template(source, tmp_path / "lstrip.out", lstrip_blocks=True)
 
@@ -117,7 +128,7 @@ def test_template_whitespace_controls(tmp_path):
 def test_template_rejects_non_boolean_whitespace_options(tmp_path):
     source = tmp_path / "template.j2"
     write_source(source, "line\n")
-    context(tmp_path)
+    template_context(tmp_path)
 
     for option in ["trim_blocks", "lstrip_blocks"]:
         with pytest.raises(TaskFailed, match=f"template {option} must be a boolean"):
@@ -125,7 +136,7 @@ def test_template_rejects_non_boolean_whitespace_options(tmp_path):
 
 
 def test_template_rendering_errors(tmp_path):
-    context(tmp_path)
+    template_context(tmp_path)
 
     # Undefined variables fail without creating the destination.
     source = tmp_path / "undefined.j2"
@@ -155,7 +166,7 @@ def test_template_rendering_errors(tmp_path):
 def test_template_rejects_invalid_variables(tmp_path):
     source = tmp_path / "template.j2"
     write_source(source, "value\n")
-    context(tmp_path)
+    template_context(tmp_path)
     cases = [
         (["not", "a", "mapping"], "variables must be a mapping"),
         ({"bad-name": 1}, "valid identifier"),
@@ -191,7 +202,7 @@ def test_template_resolves_sources_relative_to_the_bundle(tmp_path):
 
 
 def test_template_validates_source(tmp_path):
-    context(tmp_path)
+    template_context(tmp_path)
     dest = tmp_path / "rendered.conf"
 
     with pytest.raises(TaskFailed, match="does not exist"):
@@ -220,7 +231,7 @@ def test_template_validates_source(tmp_path):
 def test_template_validates_destination(tmp_path):
     source = tmp_path / "template.j2"
     write_source(source, "value\n")
-    context(tmp_path)
+    template_context(tmp_path)
 
     with pytest.raises(TaskFailed, match="parent directory does not exist"):
         files.template(source, tmp_path / "missing" / "rendered.conf")
@@ -238,7 +249,7 @@ def test_template_replaces_destination_symlink_without_following_it(tmp_path):
     target.write_text("target content\n")
     link = tmp_path / "link"
     link.symlink_to(target)
-    context(tmp_path)
+    template_context(tmp_path)
 
     files.template(source, link)
 
@@ -253,7 +264,7 @@ def test_template_preserves_existing_mode_and_applies_explicit_mode(tmp_path):
     dest = tmp_path / "rendered.conf"
     dest.write_text("value\n")
     dest.chmod(0o600)
-    ctx = context(tmp_path)
+    ctx = template_context(tmp_path)
 
     files.template(source, dest)
     assert len(ctx.changes) == 0
@@ -269,7 +280,7 @@ def test_dry_run(tmp_path):
     source = tmp_path / "template.j2"
     write_source(source, "value={{ vars.VALUE }}\n")
     dest = tmp_path / "rendered.conf"
-    ctx = context(tmp_path, vars=SimpleNamespace(VALUE=1), dry_run=True)
+    ctx = template_context(tmp_path, vars=SimpleNamespace(VALUE=1), dry_run=True)
 
     # A dry run reports the change without writing it.
     files.template(source, dest)
@@ -296,7 +307,7 @@ def test_diff_buffers_unified_diff(tmp_path):
     write_source(source, "new\n")
     dest = tmp_path / "rendered.conf"
     dest.write_text("old\n")
-    ctx = context(tmp_path, diff=True)
+    ctx = template_context(tmp_path, diff=True)
 
     files.template(source, dest)
 

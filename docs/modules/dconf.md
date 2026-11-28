@@ -55,7 +55,7 @@ dconf.write(
 ## `read(paths)`
 
 Read keys without changing anything. A single path returns the effective value
-as canonical GVariant text, or `None` when the key is unset. A sequence of paths
+parsed into a Python value, or `None` when the key is unset. A sequence of paths
 returns a mapping of paths to values.
 
 ```python
@@ -68,7 +68,11 @@ values = dconf.read(
 )
 ```
 
-Values include defaults from the system databases, matching `dconf read`.
+Values include defaults from the system databases, matching `dconf read`, and
+parse into the same Python types that `write()` accepts. A value without a
+native Python mapping, such as a variant, comes back as a `Variant` that
+`write()` accepts unchanged. Because dconf stores untyped values, a stored
+`nothing` and an unset key both return `None`.
 
 ## `dump(directory="/")`
 
@@ -128,9 +132,8 @@ dconf.write("/org/example/labels", {"open": "Open", "close": "Close"})
 dconf.write("/org/example/icon-data", b"icon-data")
 ```
 
-dconf has no schema to supply the type of an empty container, `None`, or an
-empty byte array. Wrap those values in `variant()` with an explicit type
-annotation:
+dconf has no schema to supply the type of an empty container or `None`. Wrap
+those values in `variant()` with an explicit type annotation:
 
 ```python
 dconf.write("/org/example/favorites", dconf.variant("@as []"))

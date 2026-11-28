@@ -4,6 +4,7 @@ from kitup.errors import TaskFailed
 from kitup.modules import gsettings
 
 from .helpers import FakeCommandRunner, FakeSudo, argvs, call_data, make_context, response
+from .test_utils_gvariant import VALUE_CASES
 
 
 def responses(canonical: str, current: str, *, scratch_error: str | None = None, real_set: bool = False):
@@ -16,31 +17,7 @@ def responses(canonical: str, current: str, *, scratch_error: str | None = None,
     return items
 
 
-@pytest.mark.parametrize(
-    ("value", "text", "canonical"),
-    [
-        ("dark", "'dark'", "'dark'"),
-        ("it's dark", "'it\\'s dark'", '"it\'s dark"'),
-        ("a\nb", "'a\\nb'", "'a\\nb'"),
-        ("a\x01b", "'a\x01b'", "'a\\u0001b'"),
-        (True, "true", "true"),
-        (3, "3", "3"),
-        (0.1, "0.1", "0.10000000000000001"),
-        (None, "nothing", "@ms nothing"),
-        ([], "[]", "@as []"),
-        (["a", "b"], "['a', 'b']", "['a', 'b']"),
-        (("xkb", "us"), "('xkb', 'us')", "('xkb', 'us')"),
-        (("only",), "('only',)", "('only',)"),
-        (b"", "[]", "@ay []"),
-        (b"abc", "[0x61, 0x62, 0x63]", "[byte 0x61, 0x62, 0x63]"),
-        (b"abc\x00", "b'abc'", "b'abc'"),
-        (b"a'b\x00", "b'a\\'b'", 'b"a\'b"'),
-        (b"a\x00b", "[0x61, 0x00, 0x62]", "[byte 0x61, 0x00, 0x62]"),
-        ({"a": "b"}, "{'a': 'b'}", "{'a': 'b'}"),
-        (gsettings.variant("<42>"), "<42>", "<42>"),
-        ({"a": gsettings.variant("<'b'>")}, "{'a': <'b'>}", "{'a': <'b'>}"),
-    ],
-)
+@pytest.mark.parametrize(("value", "text", "canonical"), VALUE_CASES)
 def test_native_values_are_formatted_and_idempotent(tmp_path, value, text, canonical):
     command = FakeCommandRunner()
     command.responses = responses(canonical, canonical)
@@ -97,6 +74,81 @@ def test_gsettings_refuses_root(tmp_path):
 
     with pytest.raises(TaskFailed, match="must run as the target user"):
         gsettings.key("org.example", "theme", "dark")
+
+
+def test_get_returns_the_parsed_value(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(0, "['a', 'b']\n")]
+    ctx = make_context(tmp_path, command=command)
+
+    assert gsettings.get("org.example", "list") == ["a", "b"]
+
+    assert ctx.changes == []
+    assert argvs(command) == [["gsettings", "get", "org.example", "list"]]
+    assert command.calls[0][1]["env"] == {"LC_ALL": "C"}
+    assert command.calls[0][1]["sudo"] is False
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "No such key “missing”\n",
+        "No such schema “org.example”\n",
+    ],
+)
+def test_get_returns_none_for_a_missing_schema_or_key(tmp_path, stderr):
+    command = FakeCommandRunner()
+    command.responses = [response(1, stderr=stderr)]
+    ctx = make_context(tmp_path, command=command)
+
+    assert gsettings.get("org.example", "missing") is None
+
+    assert ctx.changes == []
+    assert command.calls[0][1]["env"] == {"LC_ALL": "C"}
+    assert command.calls[0][1]["sudo"] is False
+
+
+def test_get_other_failures_raise_without_recording_changes(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(1, stderr="Cannot autolaunch D-Bus without X11 $DISPLAY")]
+    ctx = make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match=r"gsettings org\.example missing"):
+        gsettings.get("org.example", "missing")
+
+    assert ctx.changes == []
+
+
+def test_get_refuses_root(tmp_path):
+    command = FakeCommandRunner()
+    make_context(tmp_path, sudo=FakeSudo(is_root=True), command=command)
+
+    with pytest.raises(TaskFailed, match="must run as the target user"):
+        gsettings.get("org.example", "theme")
+
+    assert command.calls == []
+
+
+def test_get_rejects_empty_arguments(tmp_path):
+    command = FakeCommandRunner()
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="gsettings schema must not be empty"):
+        gsettings.get("  ", "theme")
+    with pytest.raises(TaskFailed, match="gsettings key must not be empty"):
+        gsettings.get("org.example", "  ")
+
+    assert command.calls == []
+
+
+def test_get_is_allowed_in_dry_run(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(0, "true\n")]
+    ctx = make_context(tmp_path, dry_run=True, command=command)
+
+    assert gsettings.get("org.example", "flag") is True
+
+    assert ctx.changes == []
 
 
 def test_dry_run_does_not_set(tmp_path):

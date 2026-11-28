@@ -20,7 +20,9 @@ from .helpers import FakeCommandRunner, FakeSudo, argvs, call_data, make_context
         (["a", "b"], "['a', 'b']", "['a', 'b']"),
         (("xkb", "us"), "('xkb', 'us')", "('xkb', 'us')"),
         (("only",), "('only',)", "('only',)"),
-        (b"abc", "[0x61, 0x62, 0x63]", "[97, 98, 99]"),
+        (b"", "@ay []", "@ay []"),
+        (b"abc", "@ay [0x61, 0x62, 0x63]", "[byte 0x61, 0x62, 0x63]"),
+        (b"a\x00b", "@ay [0x61, 0x00, 0x62]", "[byte 0x61, 0x00, 0x62]"),
         ({"a": "b"}, "{'a': 'b'}", "{'a': 'b'}"),
         (dconf.variant("<42>"), "<42>", "<42>"),
         ({"a": dconf.variant("<'b'>")}, "{'a': <'b'>}", "{'a': <'b'>}"),
@@ -283,10 +285,10 @@ def test_read_returns_values_for_one_or_many_keys(tmp_path):
     command.responses = [response(0, "'dark'\n"), response(0), response(0, "5\n")]
     ctx = make_context(tmp_path, command=command)
 
-    assert dconf.read("/org/example/theme") == "'dark'"
+    assert dconf.read("/org/example/theme") == "dark"
     assert dconf.read(["/org/example/unset", "/org/example/count"]) == {
         "/org/example/unset": None,
-        "/org/example/count": "5",
+        "/org/example/count": 5,
     }
     assert ctx.changes == []
     assert argvs(command) == [
@@ -294,6 +296,25 @@ def test_read_returns_values_for_one_or_many_keys(tmp_path):
         ["dconf", "read", "/org/example/unset"],
         ["dconf", "read", "/org/example/count"],
     ]
+
+
+def test_read_parses_containers_variants_and_byte_arrays(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "@as []\n"),
+        response(0, "<42>\n"),
+        response(0, "@ms nothing\n"),
+        response(0, "[byte 0x61, 0x62]\n"),
+        response(0, "[byte 0x61, 0x1e]\n"),
+    ]
+    ctx = make_context(tmp_path, command=command)
+
+    assert dconf.read("/org/example/empty") == []
+    assert dconf.read("/org/example/variant") == dconf.variant("<42>")
+    assert dconf.read("/org/example/maybe") is None
+    assert dconf.read("/org/example/bytes") == b"ab"
+    assert dconf.read("/org/example/hex-bytes") == b"a\x1e"
+    assert ctx.changes == []
 
 
 def test_read_requires_at_least_one_key(tmp_path):

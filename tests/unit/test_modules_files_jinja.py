@@ -5,7 +5,8 @@ import pytest
 from kitup.errors import TaskFailed
 from kitup.modules import files
 
-from .helpers import template_context, write_source
+from .helpers import write_source
+from .test_modules_files_template import template_context
 
 
 def render(tmp_path, template_text, *, variables=None, vars=None, facts=None):

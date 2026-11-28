@@ -112,7 +112,7 @@ def test_value_types_are_set_and_idempotent(tmp_path, capsys) -> None:
     assert read_key("list") == "[1, 2]"
     assert read_key("tuple") == "('us', 'no')"
     assert read_key("dict") == "{'a': 'b'}"
-    assert read_key("bytes") == "[97, 98, 99]"
+    assert read_key("bytes") == "[byte 0x61, 0x62, 0x63]"
     assert read_key("variant") == "<[1, 2]>"
     assert read_key("empty-list") == "@as []"
     assert read_key("nothing") == "@ms nothing"
