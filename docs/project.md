@@ -198,6 +198,32 @@ def install_base_packages(): ...
 `tags` is a sequence of strings. Entries may be comma-separated, and surrounding
 whitespace is ignored.
 
+Pass `when=` to run a task only when a zero-argument callable returns true. It runs
+at task start inside the task context, so `vars`, `facts`, and `ctx` are available;
+false skips the task, while `TaskFailed` fails it. Wrap a predicate with
+`@condition("reason")` to add a skip message; bare callables skip silently. Tags
+filter tasks before the run and `when` filters them at run time:
+
+```python
+# bundles/tools/optional.py
+from kitup import condition, task, vars
+
+
+@condition("optional tools are disabled")
+def optional_tools_enabled() -> bool:
+    return vars.get("tools", {}).get("optional") is not None
+
+
+@task(when=optional_tools_enabled)
+def install_optional_tools() -> None: ...
+
+
+@task(when=lambda: vars.get("tools", {}).get("optional") is not None)
+def configure_optional_tools() -> None: ...
+```
+
+`@condition` predicates are memoized once per run.
+
 Use a plain `@task` for tasks declared inline in `main.py` after `bundle()`, or
 `@bundle.task` with the bundle returned by `bundle()`. Both accept the same
 forms. Task ids are `<bundle id>.<function name>` and must be unique within a
@@ -508,9 +534,9 @@ def configure_nginx():
 ```
 
 `@side_effect` accepts the same bare, named, and options-only forms as `task`.
-It returns a `SideEffect` that is not registered with a bundle and does not
-appear in `Bundle.tasks`. Side-effect results are stored in the registering
-bundle and can be read with `ctx.result()` from that bundle only.
+Like a task, it accepts `when=` to skip the side effect when a zero-argument
+callable returns false. It returns a `SideEffect` that is not registered with a
+bundle and does not appear in `Bundle.tasks`.
 
 A side effect runs only when the registering task reports a change; tasks that
 are `ok`, `skipped`, or `failed` do not trigger theirs. Side effects inherit tag

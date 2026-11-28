@@ -3,7 +3,7 @@
 import inspect
 import sys
 import textwrap
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Final
@@ -32,7 +32,7 @@ from .project import (
     load_project_modules,
     on_project_path,
 )
-from .registry import MAIN_FILE, Bundle, Module
+from .registry import MAIN_FILE, Bundle, Condition, Module
 from .resolver import BundlePlan, filter_plan, resolve
 from .runner import Runner
 from .variables import Vars, filter_var_paths, load_bundle_vars, load_vars
@@ -473,6 +473,8 @@ def _print_plan(plan: BundlePlan, output: Output, *, verbose: bool) -> None:
             tags = ", ".join(sorted(map(str, task.tags)))
             output.write(f"      id: {task.id}")
             output.write(f"      tags:{f' {tags}' if tags else ''}")
+            if task.spec.when is not None:
+                output.write(f"      when: {_when_label(task.spec.when)}")
             if task.description:
                 description = task.description.replace("\n", "\n      ")
                 output.write(f"      description: {description}")
@@ -481,6 +483,14 @@ def _print_plan(plan: BundlePlan, output: Output, *, verbose: bool) -> None:
     tasks = sum(len(bundle.tasks) for bundle in plan.bundles)
     output.write()
     output.write(f"{bundles} {_plural(bundles, 'bundle')}, {tasks} {_plural(tasks, 'task')}")
+
+
+def _when_label(when: Condition | Callable[[], bool]) -> str:
+    """Return the underlying predicate name for a ``when`` condition."""
+    target: object = inspect.unwrap(when)
+    if isinstance(target, Condition):
+        target = inspect.unwrap(target.predicate)
+    return getattr(target, "__qualname__", None) or repr(target)
 
 
 def _plural(count: int, noun: str) -> str:

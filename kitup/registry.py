@@ -36,6 +36,29 @@ type TaskFunc = Callable[[], Any]
 
 
 @dataclass(frozen=True, slots=True)
+class Condition:
+    """A ``when`` predicate with an optional skip message.
+
+    Create one with :func:`condition` or construct it directly. As a ``when``
+    condition, the predicate is memoized once per run. The message is reported
+    when the predicate returns false; bare predicates skip silently.
+    """
+
+    predicate: Callable[[], bool]
+    message: str = ""
+
+    def __post_init__(self) -> None:
+        if not callable(self.predicate):
+            raise BundleError("condition predicate must be a callable")
+        if not isinstance(self.message, str):
+            raise BundleError("condition message must be a string")
+
+    def __call__(self) -> bool:
+        """Evaluate the wrapped predicate."""
+        return self.predicate()
+
+
+@dataclass(frozen=True, slots=True)
 class TaskSpec:
     """Immutable declaration of a task.
 
@@ -49,6 +72,7 @@ class TaskSpec:
     description: str
     declared_in: str | None
     order: int
+    when: Condition | Callable[[], bool] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +117,7 @@ class SideEffect:
     func: TaskFunc
     one_shot: bool = True
     description: str = ""
+    when: Condition | Callable[[], bool] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,33 +326,57 @@ class Bundle:
         return tuple(normalized)
 
     @overload
-    def task(self, name: TaskFunc, *, tags: Iterable[str] = (), description: str | None = None) -> TaskFunc: ...
+    def task(
+        self,
+        name: TaskFunc,
+        *,
+        tags: Iterable[str] = (),
+        description: str | None = None,
+        when: Condition | Callable[[], bool] | None = None,
+    ) -> TaskFunc: ...
 
     @overload
     def task(
-        self, name: str | None = None, *, tags: Iterable[str] = (), description: str | None = None
+        self,
+        name: str | None = None,
+        *,
+        tags: Iterable[str] = (),
+        description: str | None = None,
+        when: Condition | Callable[[], bool] | None = None,
     ) -> Callable[[TaskFunc], TaskFunc]: ...
 
     def task(
-        self, name: str | TaskFunc | None = None, *, tags: Iterable[str] = (), description: str | None = None
+        self,
+        name: str | TaskFunc | None = None,
+        *,
+        tags: Iterable[str] = (),
+        description: str | None = None,
+        when: Condition | Callable[[], bool] | None = None,
     ) -> TaskFunc | Callable[[TaskFunc], TaskFunc]:
         """Register a task and return the original function.
 
         Use as a bare decorator, with a display name, or with only options.
         The default name is humanized from the function name and the default
-        description is its docstring.
+        description is its docstring. A ``when`` callable is evaluated at task
+        start; returning false skips the task.
         """
         tag_values = _normalize_tags(tags)
         if callable(name) and not isinstance(name, str):
-            return self._register_task(name, None, tag_values, description)
+            return self._register_task(name, None, tag_values, description, when=when)
         if name is not None:
             _validate_name(name, "task name")
-        return lambda func: self._register_task(func, name, tag_values, description)
+        return lambda func: self._register_task(func, name, tag_values, description, when=when)
 
     def _register_task(
-        self, func: TaskFunc, name: str | None, tags: tuple[str, ...], description: str | None
+        self,
+        func: TaskFunc,
+        name: str | None,
+        tags: tuple[str, ...],
+        description: str | None,
+        *,
+        when: Condition | Callable[[], bool] | None = None,
     ) -> TaskFunc:
-        self._add_task(_make_task_spec(func, name, tags, description, declared_in=None))
+        self._add_task(_make_task_spec(func, name, tags, description, when=when, declared_in=None))
         return func
 
 
@@ -541,25 +590,57 @@ def _dependency_id(value: ModuleType) -> str:
     return bundle_id
 
 
-@overload
-def task(name: TaskFunc, *, tags: Iterable[str] = (), description: str | None = None) -> TaskFunc: ...
+def condition(message: str = "") -> Callable[[Callable[[], bool]], Condition]:
+    """Return a decorator that attaches a skip message to a ``when`` predicate.
+
+    Use it on a zero-argument predicate passed to ``when=``; when the predicate
+    returns false, the message is reported as the skip reason. The predicate is
+    memoized once per run. Predicates without a ``Condition`` wrapper are
+    evaluated directly and skip silently.
+    """
+    if not isinstance(message, str):
+        raise BundleError("condition message must be a string")
+
+    def decorate(predicate: Callable[[], bool]) -> Condition:
+        return Condition(predicate, message)
+
+    return decorate
 
 
 @overload
 def task(
-    name: str | None = None, *, tags: Iterable[str] = (), description: str | None = None
+    name: TaskFunc,
+    *,
+    tags: Iterable[str] = (),
+    description: str | None = None,
+    when: Condition | Callable[[], bool] | None = None,
+) -> TaskFunc: ...
+
+
+@overload
+def task(
+    name: str | None = None,
+    *,
+    tags: Iterable[str] = (),
+    description: str | None = None,
+    when: Condition | Callable[[], bool] | None = None,
 ) -> Callable[[TaskFunc], TaskFunc]: ...
 
 
 def task(
-    name: str | TaskFunc | None = None, *, tags: Iterable[str] = (), description: str | None = None
+    name: str | TaskFunc | None = None,
+    *,
+    tags: Iterable[str] = (),
+    description: str | None = None,
+    when: Condition | Callable[[], bool] | None = None,
 ) -> TaskFunc | Callable[[TaskFunc], TaskFunc]:
     """Declare a task for the module's bundle.
 
     The task is recorded on the calling module and registered when the module
     is discovered or listed in a bundle's ``modules`` argument. In a bundle
     folder's ``main.py``, ``bundle()`` must be called first; tasks declared
-    after it are registered on that bundle directly.
+    after it are registered on that bundle directly. A ``when`` callable is
+    evaluated at task start; returning false skips the task.
     """
     tag_values = _normalize_tags(tags)
     caller = sys._getframe(1).f_globals
@@ -570,10 +651,10 @@ def task(
     def register(func: TaskFunc, task_name: str | None) -> TaskFunc:
         owner = caller.get("__kitup_bundle__")
         if isinstance(owner, Bundle):
-            return owner._register_task(func, task_name, tag_values, description)
+            return owner._register_task(func, task_name, tag_values, description, when=when)
         if is_main:
             raise BundleError(f"bundle() must be called before defining tasks in {MAIN_FILE}")
-        spec = _make_task_spec(func, task_name, tag_values, description, declared_in=declared_in)
+        spec = _make_task_spec(func, task_name, tag_values, description, when=when, declared_in=declared_in)
         existing = getattr(func, _SPECS_ATTR, ())
         setattr(func, _SPECS_ATTR, (*existing, spec))
         return func
@@ -586,21 +667,40 @@ def task(
 
 
 @overload
-def side_effect(name: TaskFunc, *, one_shot: bool = True, description: str | None = None) -> SideEffect: ...
+def side_effect(
+    name: TaskFunc,
+    *,
+    one_shot: bool = True,
+    description: str | None = None,
+    when: Condition | Callable[[], bool] | None = None,
+) -> SideEffect: ...
 
 
 @overload
 def side_effect(
-    name: str | None = None, *, one_shot: bool = True, description: str | None = None
+    name: str | None = None,
+    *,
+    one_shot: bool = True,
+    description: str | None = None,
+    when: Condition | Callable[[], bool] | None = None,
 ) -> Callable[[TaskFunc], SideEffect]: ...
 
 
 def side_effect(
-    name: str | TaskFunc | None = None, *, one_shot: bool = True, description: str | None = None
+    name: str | TaskFunc | None = None,
+    *,
+    one_shot: bool = True,
+    description: str | None = None,
+    when: Condition | Callable[[], bool] | None = None,
 ) -> SideEffect | Callable[[TaskFunc], SideEffect]:
-    """Declare a side effect that tasks can register."""
+    """Declare a side effect that tasks can register.
+
+    A ``when`` callable is evaluated when the side effect runs; returning false
+    skips it.
+    """
     if not isinstance(one_shot, bool):
         raise BundleError("side effect one_shot must be a boolean")
+    _validate_when(when, "side effect")
 
     def decorate(func: TaskFunc, effect_name: str | None) -> SideEffect:
         return SideEffect(
@@ -608,6 +708,7 @@ def side_effect(
             func=func,
             one_shot=one_shot,
             description=_resolve_description(description, func),
+            when=when,
         )
 
     if callable(name) and not isinstance(name, str):
@@ -695,10 +796,23 @@ def _resolve_description(description: str | None, func: TaskFunc) -> str:
     return description
 
 
+def _validate_when(when: object, label: str) -> None:
+    """Reject values that are not zero-argument callables."""
+    if when is not None and not callable(when):
+        raise BundleError(f"{label} when must be a callable")
+
+
 def _make_task_spec(
-    func: TaskFunc, name: str | None, tags: tuple[str, ...], description: str | None, *, declared_in: str | None
+    func: TaskFunc,
+    name: str | None,
+    tags: tuple[str, ...],
+    description: str | None,
+    *,
+    when: Condition | Callable[[], bool] | None = None,
+    declared_in: str | None,
 ) -> TaskSpec:
     _require_task_function(func)
+    _validate_when(when, "task")
     return TaskSpec(
         func=func,
         name=_resolve_task_name(name, func),
@@ -706,4 +820,5 @@ def _make_task_spec(
         description=_resolve_description(description, func),
         declared_in=declared_in,
         order=next(_ORDER),
+        when=when,
     )

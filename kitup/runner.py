@@ -1,14 +1,15 @@
 """Sequential, fail-fast task execution."""
 
+import inspect
 import time
 import traceback
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from .context import TaskContext, reset_current_context, set_current_context
 from .errors import PrivilegeError, SkipTask, TaskFailed
 from .output import Output, bundle_label
-from .registry import Bundle, SideEffect, Task, TaskSpec
+from .registry import Bundle, Condition, SideEffect, Task, TaskSpec
 from .resolver import BundlePlan
 from .results import RunSummary, Status, TaskResult
 from .runtime import BundleState
@@ -165,6 +166,14 @@ class Runner:
 
         return 0
 
+    def _evaluate_when(self, when: Condition | Callable[[], bool]) -> tuple[bool, str]:
+        """Evaluate a ``when`` condition and return its result and skip message."""
+        target = inspect.unwrap(when)
+        if isinstance(target, Condition):
+            # Key by predicate identity so wrappers around the same predicate share one result.
+            return self.context.memo(f"when:{id(target.predicate)}", target), target.message
+        return when(), ""
+
     def _run_task(self, task: Task, *, is_side_effect: bool = False) -> TaskResult:
         self.context.begin_task(task, is_side_effect=is_side_effect)
         status = Status.OK
@@ -174,6 +183,11 @@ class Runner:
 
         token = set_current_context(self.context)
         try:
+            when = task.spec.when
+            if when is not None:
+                holds, message = self._evaluate_when(when)
+                if not holds:
+                    raise SkipTask(message)
             value = task.func()
         except SkipTask as exc:
             status = Status.SKIPPED
@@ -223,6 +237,7 @@ def _side_effect_task(bundle: Bundle, side_effect: SideEffect) -> Task:
             description=side_effect.description,
             declared_in=None,
             order=0,
+            when=side_effect.when,
         ),
         bundle=bundle,
         bundle_path=bundle.path,

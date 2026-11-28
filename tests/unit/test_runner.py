@@ -1,4 +1,6 @@
-from kitup.context import current_context
+from kitup import condition
+from kitup import vars as ambient_vars
+from kitup.context import current_context, memo
 from kitup.errors import PrivilegeError, TaskFailed
 from kitup.modules import command
 from kitup.registry import Bundle, side_effect
@@ -949,3 +951,298 @@ def test_runner_renders_progress_rollups_and_diffs(tmp_path):
     assert stored_result(context, base.tasks[0]).diffs == ["+new"]
     assert "↳ base: 0 changed, 1 ok" in text
     assert "↳ other: 0 changed, 1 ok" in text
+
+
+def test_when_condition_runs_or_skips_tasks(tmp_path):
+    calls = []
+    bundle = Bundle("base")
+
+    def enabled() -> bool:
+        return True
+
+    def run_enabled():
+        calls.append("enabled")
+
+    def run_disabled():
+        calls.append("disabled")
+
+    add_task(bundle, run_enabled, when=enabled)
+    add_task(bundle, run_disabled, when=lambda: False)
+
+    code, _, context = run_plan(tmp_path, [bundle])
+
+    assert code == 0
+    assert calls == ["enabled"]
+    assert stored_result(context, bundle.tasks[0]).status is Status.OK
+    skipped = stored_result(context, bundle.tasks[1])
+    assert skipped.status is Status.SKIPPED
+    assert skipped.detail == ""
+
+
+def test_when_condition_message_comes_from_the_predicate(tmp_path):
+    calls = []
+    bundle = Bundle("base")
+
+    @condition("optional tools are disabled")
+    def disabled() -> bool:
+        return False
+
+    add_task(bundle, lambda: calls.append("never"), when=disabled)
+
+    code, text, context = run_plan(tmp_path, [bundle])
+
+    assert code == 0
+    assert calls == []
+    result = stored_result(context, bundle.tasks[0])
+    assert result.status is Status.SKIPPED
+    assert result.detail == "optional tools are disabled"
+    assert "optional tools are disabled" in text
+
+
+def test_condition_message_survives_memo_decorator_order(tmp_path):
+    calls = []
+
+    @memo
+    @condition("memo outer")
+    def outer() -> bool:
+        return False
+
+    @condition("condition outer")
+    @memo
+    def inner() -> bool:
+        return False
+
+    bundle = Bundle("base")
+
+    def never_outer():
+        calls.append("outer")
+
+    def never_inner():
+        calls.append("inner")
+
+    add_task(bundle, never_outer, when=outer)
+    add_task(bundle, never_inner, when=inner)
+
+    code, _, context = run_plan(tmp_path, [bundle])
+
+    assert code == 0
+    assert calls == []
+    assert stored_result(context, bundle.tasks[0]).detail == "memo outer"
+    assert stored_result(context, bundle.tasks[1]).detail == "condition outer"
+
+
+def test_condition_wrapper_is_memoized_per_run(tmp_path):
+    calls = []
+    bundle = Bundle("base")
+
+    @condition("optional tools are disabled")
+    def enabled() -> bool:
+        calls.append("probe")
+        return True
+
+    def first():
+        calls.append("first")
+
+    def second():
+        calls.append("second")
+
+    add_task(bundle, first, when=enabled)
+    add_task(bundle, second, when=enabled)
+
+    code, _, _ = run_plan(tmp_path, [bundle])
+    assert code == 0
+    assert calls == ["probe", "first", "second"]
+
+    calls.clear()
+    code, _, _ = run_plan(tmp_path, [bundle])
+    assert code == 0
+    assert calls == ["probe", "first", "second"]
+
+
+def test_bare_when_predicate_is_not_memoized(tmp_path):
+    calls = []
+    bundle = Bundle("base")
+
+    def enabled() -> bool:
+        calls.append("probe")
+        return True
+
+    def first():
+        calls.append("first")
+
+    def second():
+        calls.append("second")
+
+    add_task(bundle, first, when=enabled)
+    add_task(bundle, second, when=enabled)
+
+    code, _, _ = run_plan(tmp_path, [bundle])
+
+    assert code == 0
+    assert calls == ["probe", "first", "probe", "second"]
+
+
+def test_condition_failure_is_cached_per_run(tmp_path):
+    calls = []
+
+    @condition("broken")
+    def broken() -> bool:
+        calls.append("probe")
+        raise TaskFailed("probe failed")
+
+    bundle = Bundle("base")
+    add_task(bundle, lambda: calls.append("never"), when=broken)
+
+    context = make_context(tmp_path)
+    runner = Runner(resolve([bundle]), context, plain_output())
+
+    assert runner.run() == 1
+    assert calls == ["probe"]
+    assert stored_result(context, bundle.tasks[0]).detail == "probe failed"
+
+    assert runner.run() == 1
+    assert calls == ["probe"]
+
+
+def test_when_condition_sees_bundle_scoped_vars(tmp_path):
+    calls = []
+    bundle = Bundle("base")
+
+    def wants_theme() -> bool:
+        return ambient_vars.gnome.get("gtk3_theme") is not None
+
+    def install_theme():
+        calls.append("theme")
+
+    add_task(bundle, install_theme, when=wants_theme)
+
+    code, _, _ = run_plan(
+        tmp_path,
+        [bundle],
+        vars=Vars(gnome={}),
+        bundle_vars={bundle: Vars(gnome={"gtk3_theme": "Adwaita"})},
+    )
+
+    assert code == 0
+    assert calls == ["theme"]
+
+
+def test_when_condition_failure_fails_the_task(tmp_path):
+    bundle = Bundle("base")
+    calls = []
+
+    def broken() -> bool:
+        raise TaskFailed("probe failed")
+
+    def never():
+        calls.append("never")
+
+    add_task(bundle, never, when=broken)
+
+    code, text, context = run_plan(tmp_path, [bundle])
+
+    assert code == 1
+    assert calls == []
+    result = stored_result(context, bundle.tasks[0])
+    assert result.status is Status.FAILED
+    assert result.detail == "probe failed"
+    assert "probe failed" in text
+
+
+def test_bare_memoized_when_condition_runs_once_and_shares_its_value(tmp_path):
+    calls = []
+
+    @memo
+    def enabled() -> bool:
+        calls.append("probe")
+        return True
+
+    bundle = Bundle("base")
+
+    def first():
+        assert enabled() is True
+        calls.append("first")
+
+    def second():
+        calls.append("second")
+
+    add_task(bundle, first, when=enabled)
+    add_task(bundle, second, when=enabled)
+
+    code, _, _ = run_plan(tmp_path, [bundle])
+
+    assert code == 0
+    assert calls == ["probe", "first", "second"]
+
+
+def test_bare_memoized_when_failure_is_cached_and_re_raised(tmp_path):
+    calls = []
+
+    @memo
+    def broken() -> bool:
+        calls.append("probe")
+        raise TaskFailed("probe failed")
+
+    bundle = Bundle("base")
+    add_task(bundle, lambda: calls.append("never"), when=broken)
+
+    context = make_context(tmp_path)
+    output = plain_output()
+    runner = Runner(resolve([bundle]), context, output)
+
+    assert runner.run() == 1
+    assert calls == ["probe"]
+    assert stored_result(context, bundle.tasks[0]).status is Status.FAILED
+
+    assert runner.run() == 1
+    assert calls == ["probe"]
+    assert stored_result(context, bundle.tasks[0]).status is Status.FAILED
+
+
+def test_side_effect_with_false_when_is_skipped(tmp_path):
+    calls = []
+    bundle = Bundle("base")
+
+    def refresh():
+        calls.append("refresh")
+
+    def disabled() -> bool:
+        return False
+
+    effect = side_effect("Refresh", when=condition("optional tools are disabled")(disabled))(refresh)
+
+    def install():
+        ctx = current_context()
+        calls.append("install")
+        ctx.changed(summary="+pkg")
+        ctx.side_effect(effect)
+
+    add_task(bundle, install, name="Install")
+
+    code, text, context = run_plan(tmp_path, [bundle])
+
+    assert code == 0
+    assert calls == ["install"]
+    result = context.run_state.bundles[bundle.id].results["base.refresh"]
+    assert result.status is Status.SKIPPED
+    assert result.detail == "optional tools are disabled"
+    assert "optional tools are disabled" in text
+
+
+def test_dry_run_evaluates_when_conditions(tmp_path):
+    calls = []
+    bundle = Bundle("base")
+
+    def disabled() -> bool:
+        return False
+
+    def never():
+        calls.append("never")
+
+    add_task(bundle, never, when=disabled)
+
+    code, _, context = run_plan(tmp_path, [bundle], dry_run=True)
+
+    assert code == 0
+    assert calls == []
+    assert stored_result(context, bundle.tasks[0]).status is Status.SKIPPED

@@ -8,9 +8,11 @@ import pytest
 from kitup.errors import BundleError
 from kitup.registry import (
     Bundle,
+    Condition,
     SideEffect,
     action_prefix,
     bundle_of,
+    condition,
     discover_task_modules,
     forget_module_prefix,
     module,
@@ -437,6 +439,71 @@ def test_task_tags_are_validated_and_normalized():
 
     with pytest.raises(BundleError, match="must not contain empty tags"):
         bundle.task(tags={"packages,"})
+
+
+def test_when_condition_is_stored_and_validated():
+    bundle = Bundle("Base")
+
+    def enabled() -> bool:
+        return True
+
+    @bundle.task(when=enabled)
+    def gated():
+        pass
+
+    @bundle.task("Named", when=enabled)
+    def named():
+        pass
+
+    @task(when=enabled)
+    def module_task():
+        pass
+
+    effect = side_effect(when=enabled)(lambda: None)
+
+    specs = module_task.__kitup_task_specs__  # type: ignore[attr-defined]
+    assert bundle.tasks[0].spec.when is enabled
+    assert bundle.tasks[1].spec.when is enabled
+    assert specs[-1].when is enabled
+    assert effect.when is enabled
+
+    with pytest.raises(BundleError, match="task when must be a callable"):
+        bundle.task(when="enabled")(lambda: None)
+    with pytest.raises(BundleError, match="task when must be a callable"):
+        task(when="enabled")(lambda: None)
+    with pytest.raises(BundleError, match="side effect when must be a callable"):
+        side_effect(when="enabled")
+
+
+def test_condition_wrapper_carries_a_skip_message():
+    bundle = Bundle("Base")
+
+    def disabled() -> bool:
+        return False
+
+    wrapped = condition("optional tools are disabled")(disabled)
+
+    @bundle.task(when=wrapped)
+    def gated():
+        pass
+
+    effect = side_effect(when=wrapped)(lambda: None)
+
+    assert isinstance(wrapped, Condition)
+    assert wrapped.predicate is disabled
+    assert wrapped.message == "optional tools are disabled"
+    assert wrapped() is False
+    assert condition()(disabled).message == ""
+    assert bundle.tasks[0].spec.when is wrapped
+    assert effect.when is wrapped
+    assert Condition(disabled, "direct").message == "direct"
+
+    with pytest.raises(BundleError, match="condition predicate must be a callable"):
+        Condition("disabled")  # type: ignore[arg-type]
+    with pytest.raises(BundleError, match="condition message must be a string"):
+        Condition(disabled, 1)  # type: ignore[arg-type]
+    with pytest.raises(BundleError, match="condition message must be a string"):
+        condition(1)  # type: ignore[arg-type]
 
 
 def test_side_effect_decorator_forms_and_validation():

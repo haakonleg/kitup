@@ -278,6 +278,48 @@ def test_bundle_filters_support_include_exclude_comma_and_repeated_values(tmp_pa
     assert "bundle: gaming" not in out
 
 
+def test_list_verbose_shows_when_condition(tmp_path, capsys):
+    make_project(
+        tmp_path,
+        bundles={
+            "base": {
+                "main.py": "from kitup import bundle\n\nbundle()\n",
+                "tasks.py": """
+                from kitup import condition, task
+
+                def enabled():
+                    return True
+
+                @condition("optional tools are disabled")
+                def wrapped_enabled():
+                    return True
+
+                @task(when=enabled)
+                def gated():
+                    pass
+
+                @task(when=wrapped_enabled)
+                def wrapped_gated():
+                    pass
+
+                @task(when=lambda: True)
+                def lambda_gated():
+                    pass
+                """,
+            }
+        },
+    )
+
+    code = cli.main(["list", str(tmp_path), "-v", "--no-color"])
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "when: enabled" in out
+    assert "when: wrapped_enabled" in out
+    assert "when: <lambda>" in out
+    assert "Condition(" not in out
+
+
 def test_unknown_bundle_filter_lists_available_ids(tmp_path, capsys):
     make_project(tmp_path, bundles={"base": task_source("run")})
 

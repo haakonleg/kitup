@@ -10,18 +10,30 @@ PACKAGE_NAME: Final = __name__
 # as ``output`` and ``_privileged.client`` read them from the package root.
 from ._proxy import ctx, facts, vars  # noqa: E402
 from .context import TaskContext, memo  # noqa: E402
-from .registry import Bundle, Module, bundle, bundle_of, module, side_effect, task  # noqa: E402
+from .registry import (  # noqa: E402
+    Bundle,
+    Condition,
+    Module,
+    bundle,
+    bundle_of,
+    condition,
+    module,
+    side_effect,
+    task,
+)
 from .results import CallResult  # noqa: E402
 
 __all__: Final = [
     "PACKAGE_NAME",
     "Bundle",
     "CallResult",
+    "Condition",
     "Module",
     "TaskContext",
     "__version__",
     "bundle",
     "bundle_of",
+    "condition",
     "ctx",
     "facts",
     "memo",

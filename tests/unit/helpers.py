@@ -180,8 +180,13 @@ def local_sudo_context(tmp_path, **kwargs) -> TaskContext:
 
 
 def add_task(
-    bundle: Bundle, func: Callable[[], Any], *, name: str | None = None, tags: Sequence[str] = ()
+    bundle: Bundle,
+    func: Callable[[], Any],
+    *,
+    name: str | None = None,
+    tags: Sequence[str] = (),
+    when: Callable[[], bool] | None = None,
 ) -> Callable[[], Any]:
     if name is None:
-        return bundle.task(tags=tags)(func)
-    return bundle.task(name, tags=tags)(func)
+        return bundle.task(func, tags=tags, when=when)
+    return bundle.task(name, tags=tags, when=when)(func)
