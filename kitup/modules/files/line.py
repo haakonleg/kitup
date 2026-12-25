@@ -67,6 +67,11 @@ def _matching_line(lines: list[str], desired: str, match: re.Pattern[str] | None
     for index, existing in enumerate(lines):
         if _line_matches(existing, desired, match):
             return index
+    if match is not None:
+        # A replaced line may no longer satisfy `match`; accept an exact copy so re-runs converge.
+        for index, existing in enumerate(lines):
+            if existing.rstrip("\n") == desired:
+                return index
     return None
 
 

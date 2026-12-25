@@ -101,7 +101,8 @@ Add, replace, or remove a line.
 
 - `path` — file to edit.
 - `line` — desired line, without a trailing newline or other line breaks.
-- `match=None` compares the full line; otherwise `match` is a regular expression.
+- `match=None` compares the full line; otherwise `match` is a regular expression
+  selecting the line to replace.
 - `state="present"` replaces the first match or appends the line.
 - `state="absent"` removes all matches.
 - `sudo=True` edits the file as root.

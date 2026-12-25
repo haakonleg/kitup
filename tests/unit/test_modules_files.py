@@ -469,6 +469,48 @@ def test_line_appends_after_missing_final_newline(tmp_path):
     assert ctx.calls[-1].summary == f"ensure line in {path}"
 
 
+def test_line_match_replace_converges_when_replacement_does_not_match(tmp_path):
+    path = tmp_path / "lines"
+    path.write_text("# old setting\nother=bar\n")
+    ctx = context(tmp_path)
+
+    files.line(path, "new=value", match=r"^#")
+    assert path.read_text() == "new=value\nother=bar\n"
+
+    count = len(ctx.changes)
+    files.line(path, "new=value", match=r"^#")
+    assert path.read_text() == "new=value\nother=bar\n"
+    assert len(ctx.changes) == count
+    assert ctx.calls[-1].summary == f"ensure line in {path}"
+
+
+def test_line_match_appends_once_when_nothing_matches(tmp_path):
+    path = tmp_path / "lines"
+    path.write_text("one\ntwo\n")
+    ctx = context(tmp_path)
+
+    files.line(path, "three", match=r"^#")
+    assert path.read_text() == "one\ntwo\nthree\n"
+
+    count = len(ctx.changes)
+    files.line(path, "three", match=r"^#")
+    assert path.read_text() == "one\ntwo\nthree\n"
+    assert len(ctx.changes) == count
+    assert ctx.calls[-1].summary == f"ensure line in {path}"
+
+
+def test_line_match_dry_run_recognizes_present_line(tmp_path):
+    path = tmp_path / "lines"
+    path.write_text("new=value\nother=bar\n")
+    ctx = context(tmp_path, dry_run=True)
+
+    files.line(path, "new=value", match=r"^#")
+
+    assert path.read_text() == "new=value\nother=bar\n"
+    assert ctx.changes == []
+    assert ctx.calls[-1].summary == f"ensure line in {path}"
+
+
 def test_file_refuses_fifo(tmp_path):
     path = tmp_path / "fifo"
     os.mkfifo(path)
