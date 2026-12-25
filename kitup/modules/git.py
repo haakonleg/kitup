@@ -34,7 +34,9 @@ def repo(
     A missing or empty ``dest`` is cloned. An existing repository is
     reconciled: the origin URL is set when it differs, and when ``update``
     is enabled (or the URL changed) the remote is fetched and the checkout
-    is moved to ``version`` when it differs.
+    is moved to ``version`` when it differs. A dry run resolves ``version``
+    with ``git ls-remote`` instead of fetching, so the checkout is left
+    untouched.
     """
     ctx = current_context()
     require_text(url, "git repository URL")
@@ -108,8 +110,14 @@ def _reconcile(
         # old remote and resolve the version against the wrong refs.
         return CallResult(changed=True, summary="; ".join(summaries), **data)
 
-    _fetch(ctx, git, dest)
-    desired = _resolve_version(ctx, git, dest, version)
+    if ctx.dry_run:
+        # Fetching would update remote-tracking refs and FETCH_HEAD, so a dry
+        # run resolves the version against the remote without touching the
+        # checkout.
+        desired = _resolve_version_remote(ctx, git, url, dest, version)
+    else:
+        _fetch(ctx, git, dest)
+        desired = _resolve_version(ctx, git, dest, version)
     current = _head(ctx, git, dest)
     if current == desired:
         data["before"] = current
@@ -153,13 +161,62 @@ def _fetch(ctx: TaskContext, git: str, dest: str) -> None:
     require_success(result, f"could not fetch from origin in {dest}")
 
 
+def _resolve_local(ctx: TaskContext, git: str, dest: str, ref: str) -> str | None:
+    """Resolve ``ref`` to a commit in the checkout, or return None."""
+    result = ctx.probe(git, "-C", dest, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    if result.returncode == 0 and result.stdout.strip():
+        return result.stdout.strip()
+    return None
+
+
+def _ls_remote(ctx: TaskContext, git: str, url: str, *patterns: str) -> dict[str, str]:
+    """Return the remote's advertised refs matching ``patterns`` as ``{ref: sha}``."""
+    result = ctx.probe(git, "ls-remote", "--symref", url, *patterns, env=_GIT_ENV)
+    require_success(result, f"could not query {url}")
+    # Git glob-matches the patterns, so keep only exact ref names.
+    advertised: dict[str, str] = {}
+    for line in result.stdout.splitlines():
+        if line.startswith("ref: "):
+            continue
+        sha, _, ref = line.partition("\t")
+        advertised[ref] = sha
+    return advertised
+
+
 def _resolve_version(ctx: TaskContext, git: str, dest: str, version: str) -> str:
     refs = ["origin/HEAD"] if version == "HEAD" else [f"origin/{version}", version]
     for ref in refs:
-        result = ctx.probe(git, "-C", dest, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.strip()
+        resolved = _resolve_local(ctx, git, dest, ref)
+        if resolved is not None:
+            return resolved
     raise TaskFailed(f"version {version!r} not found in {dest} after fetch")
+
+
+def _resolve_version_remote(ctx: TaskContext, git: str, url: str, dest: str, version: str) -> str:
+    """Resolve ``version`` against the remote without mutating the checkout.
+
+    Dry-run uses this instead of fetching, which would update remote-tracking
+    refs and ``FETCH_HEAD``. Branches and tags are read from the remote's ref
+    advertisement; a full commit SHA cannot be listed there, so it is verified
+    locally when possible and left to the real run's fetch otherwise.
+    """
+    if _SHA.fullmatch(version):
+        if _resolve_local(ctx, git, dest, version) is None:
+            ctx.note(f"could not verify {version} locally; a real run fetches and verifies it")
+        return version
+    if version == "HEAD":
+        advertised = _ls_remote(ctx, git, url, "HEAD")
+        if "HEAD" in advertised:
+            return advertised["HEAD"]
+        raise TaskFailed(f"could not resolve HEAD on {url}")
+    advertised = _ls_remote(ctx, git, url, f"refs/heads/{version}", f"refs/tags/{version}", f"refs/tags/{version}^{{}}")
+    for ref in (f"refs/heads/{version}", f"refs/tags/{version}^{{}}", f"refs/tags/{version}"):
+        if ref in advertised:
+            return advertised[ref]
+    resolved = _resolve_local(ctx, git, dest, version)
+    if resolved is not None:
+        return resolved
+    raise TaskFailed(f"version {version!r} not found on {url} or in {dest}")
 
 
 def _head(ctx: TaskContext, git: str, dest: str) -> str:

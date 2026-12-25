@@ -10,6 +10,7 @@ OLD_URL = "https://example.test/old.git"
 OLD = "1" * 40
 NEW = "2" * 40
 SHA = "a" * 40
+TAG = "b" * 40
 
 IS_REPO = ["git", "-C", "{dest}", "rev-parse", "--show-toplevel"]
 
@@ -29,6 +30,16 @@ def is_repo(dest):
 def toplevel(dest):
     """Script a successful repository detection for ``dest``."""
     return response(0, f"{dest}\n")
+
+
+def existing_checkout(dest, url=URL):
+    """Script detection of an existing checkout whose origin URL is ``url``."""
+    return [toplevel(str(dest)), response(0, f"{url}\n")]
+
+
+def ls_remote_head(sha, branch="main"):
+    """Script an ``ls-remote --symref HEAD`` answer resolving to ``sha``."""
+    return response(0, f"ref: refs/heads/{branch}\tHEAD\n{sha}\tHEAD\n")
 
 
 def test_clone_scenarios(tmp_path):
@@ -117,8 +128,7 @@ def test_existing_repo_up_to_date_is_a_noop(tmp_path):
     dest = tmp_path / "repo"
     dest.mkdir()
     command.responses = [
-        toplevel(str(dest)),
-        response(0, f"{URL}\n"),
+        *existing_checkout(dest),
         response(0),
         response(0, f"{NEW}\n"),
         response(0, f"{NEW}\n"),
@@ -143,8 +153,7 @@ def test_existing_repo_behind_remote_is_updated(tmp_path):
     dest = tmp_path / "repo"
     dest.mkdir()
     command.responses = [
-        toplevel(str(dest)),
-        response(0, f"{URL}\n"),
+        *existing_checkout(dest),
         response(0),
         response(0, f"{NEW}\n"),
         response(0, f"{OLD}\n"),
@@ -184,8 +193,7 @@ def test_version_resolution_prefers_branches_then_tags(tmp_path):
     dest = tmp_path / "repo"
     dest.mkdir()
     command.responses = [
-        toplevel(str(dest)),
-        response(0, f"{URL}\n"),
+        *existing_checkout(dest),
         response(0),
         response(0, f"{NEW}\n"),
         response(0, f"{NEW}\n"),
@@ -209,8 +217,7 @@ def test_version_resolution_prefers_branches_then_tags(tmp_path):
     dest = tmp_path / "tagged"
     dest.mkdir()
     command.responses = [
-        toplevel(str(dest)),
-        response(0, f"{URL}\n"),
+        *existing_checkout(dest),
         response(0),
         response(128),
         response(0, f"{NEW}\n"),
@@ -230,8 +237,7 @@ def test_unknown_version_fails(tmp_path):
     dest = tmp_path / "repo"
     dest.mkdir()
     command.responses = [
-        toplevel(str(dest)),
-        response(0, f"{URL}\n"),
+        *existing_checkout(dest),
         response(0),
         response(128),
         response(128),
@@ -247,8 +253,7 @@ def test_dirty_worktree_handling_and_force(tmp_path):
     dest = tmp_path / "repo"
     dest.mkdir()
     command.responses = [
-        toplevel(str(dest)),
-        response(0, f"{URL}\n"),
+        *existing_checkout(dest),
         response(0),
         response(0, f"{NEW}\n"),
         response(0, f"{OLD}\n"),
@@ -267,8 +272,7 @@ def test_dirty_worktree_handling_and_force(tmp_path):
     dest = tmp_path / "untracked"
     dest.mkdir()
     command.responses = [
-        toplevel(str(dest)),
-        response(0, f"{URL}\n"),
+        *existing_checkout(dest),
         response(0),
         response(0, f"{NEW}\n"),
         response(0, f"{OLD}\n"),
@@ -296,8 +300,7 @@ def test_dirty_worktree_handling_and_force(tmp_path):
     forced = tmp_path / "forced"
     forced.mkdir()
     command.responses = [
-        toplevel(str(forced)),
-        response(0, f"{URL}\n"),
+        *existing_checkout(forced),
         response(0),
         response(0, f"{NEW}\n"),
         response(0, f"{OLD}\n"),
@@ -326,7 +329,7 @@ def test_remote_url_changes_update_fetch_and_reconcile_urls(tmp_path):
     ctx = make_context(tmp_path, command=command)
     dest = tmp_path / "repo"
     dest.mkdir()
-    command.responses = [toplevel(str(dest)), response(0, f"{URL}\n")]
+    command.responses = existing_checkout(dest)
 
     git.repo(URL, dest, update=False)
 
@@ -341,8 +344,7 @@ def test_remote_url_changes_update_fetch_and_reconcile_urls(tmp_path):
     changed = tmp_path / "changed"
     changed.mkdir()
     command.responses = [
-        toplevel(str(changed)),
-        response(0, f"{OLD_URL}\n"),
+        *existing_checkout(changed, OLD_URL),
         response(0),
         response(0),
         response(0, f"{NEW}\n"),
@@ -384,8 +386,7 @@ def test_remote_url_changes_update_fetch_and_reconcile_urls(tmp_path):
     stable = tmp_path / "stable"
     stable.mkdir()
     command.responses = [
-        toplevel(str(stable)),
-        response(0, f"{OLD_URL}\n"),
+        *existing_checkout(stable, OLD_URL),
         response(0),
         response(0),
         response(0, f"{NEW}\n"),
@@ -429,10 +430,7 @@ def test_dry_run_url_change_does_not_fetch_the_old_remote(tmp_path):
     ctx = make_context(tmp_path, command=command, dry_run=True)
     dest = tmp_path / "repo"
     dest.mkdir()
-    command.responses = [
-        toplevel(str(dest)),
-        response(0, f"{OLD_URL}\n"),
-    ]
+    command.responses = [*existing_checkout(dest, OLD_URL)]
 
     git.repo(URL, dest)
 
@@ -467,10 +465,8 @@ def test_dry_run_update_records_without_mutating(tmp_path):
     dest = tmp_path / "repo"
     dest.mkdir()
     command.responses = [
-        toplevel(str(dest)),
-        response(0, f"{URL}\n"),
-        response(0),
-        response(0, f"{NEW}\n"),
+        *existing_checkout(dest),
+        ls_remote_head(NEW),
         response(0, f"{OLD}\n"),
         response(0, ""),
     ]
@@ -480,12 +476,196 @@ def test_dry_run_update_records_without_mutating(tmp_path):
     assert argvs(command) == [
         is_repo(str(dest)),
         ["git", "-C", str(dest), "remote", "get-url", "origin"],
-        ["git", "-C", str(dest), "fetch", "origin"],
-        ["git", "-C", str(dest), "rev-parse", "--verify", "--quiet", "origin/HEAD^{commit}"],
+        ["git", "ls-remote", "--symref", URL, "HEAD"],
         ["git", "-C", str(dest), "rev-parse", "HEAD"],
         ["git", "-C", str(dest), "status", "--porcelain", "--untracked-files=no"],
     ]
+    assert all("fetch" not in argv for argv in argvs(command))
+    assert command.calls[2][1]["env"] == {"GIT_TERMINAL_PROMPT": "0"}
     assert [change.summary for change in ctx.changes] == [f"update {dest} {OLD[:12]}..{NEW[:12]}"]
+
+
+def test_dry_run_up_to_date_reports_no_change(tmp_path):
+    command = FakeCommandRunner()
+    ctx = make_context(tmp_path, command=command, dry_run=True)
+    dest = tmp_path / "repo"
+    dest.mkdir()
+    command.responses = [
+        *existing_checkout(dest),
+        ls_remote_head(NEW),
+        response(0, f"{NEW}\n"),
+    ]
+
+    git.repo(URL, dest)
+
+    assert argvs(command) == [
+        is_repo(str(dest)),
+        ["git", "-C", str(dest), "remote", "get-url", "origin"],
+        ["git", "ls-remote", "--symref", URL, "HEAD"],
+        ["git", "-C", str(dest), "rev-parse", "HEAD"],
+    ]
+    assert ctx.changes == []
+    assert ctx.calls[0].changed is False
+    assert ctx.calls[0].summary == f"ensure {dest} at HEAD"
+
+
+def test_dry_run_resolves_branch_and_tag_versions(tmp_path):
+    # A branch wins over a tag of the same name, mirroring the post-fetch
+    # resolution order (origin/<version> before <version>).
+    command = FakeCommandRunner()
+    ctx = make_context(tmp_path, command=command, dry_run=True)
+    dest = tmp_path / "repo"
+    dest.mkdir()
+    command.responses = [
+        *existing_checkout(dest),
+        response(0, f"{NEW}\trefs/heads/v1.0\n{OLD}\trefs/tags/v1.0^{{}}\n"),
+        response(0, f"{SHA}\n"),
+        response(0, ""),
+    ]
+
+    git.repo(URL, dest, version="v1.0")
+
+    assert command.calls[2][0] == [
+        "git",
+        "ls-remote",
+        "--symref",
+        URL,
+        "refs/heads/v1.0",
+        "refs/tags/v1.0",
+        "refs/tags/v1.0^{}",
+    ]
+    assert call_data(ctx.changes[0])["after"] == NEW
+
+    # An annotated tag resolves to its peeled commit, not the tag object.
+    command = FakeCommandRunner()
+    ctx = make_context(tmp_path, command=command, dry_run=True)
+    dest = tmp_path / "tagged"
+    dest.mkdir()
+    command.responses = [
+        *existing_checkout(dest),
+        response(0, f"{TAG}\trefs/tags/v1.0\n{NEW}\trefs/tags/v1.0^{{}}\n"),
+        response(0, f"{SHA}\n"),
+        response(0, ""),
+    ]
+
+    git.repo(URL, dest, version="v1.0")
+
+    assert call_data(ctx.changes[0])["after"] == NEW
+
+
+def test_dry_run_version_falls_back_to_local_ref(tmp_path):
+    command = FakeCommandRunner()
+    ctx = make_context(tmp_path, command=command, dry_run=True)
+    dest = tmp_path / "repo"
+    dest.mkdir()
+    command.responses = [
+        *existing_checkout(dest),
+        response(0, ""),
+        response(0, f"{NEW}\n"),
+        response(0, f"{NEW}\n"),
+    ]
+
+    git.repo(URL, dest, version="v1.0")
+
+    assert argvs(command) == [
+        is_repo(str(dest)),
+        ["git", "-C", str(dest), "remote", "get-url", "origin"],
+        ["git", "ls-remote", "--symref", URL, "refs/heads/v1.0", "refs/tags/v1.0", "refs/tags/v1.0^{}"],
+        ["git", "-C", str(dest), "rev-parse", "--verify", "--quiet", "v1.0^{commit}"],
+        ["git", "-C", str(dest), "rev-parse", "HEAD"],
+    ]
+    assert ctx.changes == []
+    assert call_data(ctx.calls[0])["after"] == NEW
+
+
+def test_dry_run_unknown_version_fails(tmp_path):
+    command = FakeCommandRunner()
+    make_context(tmp_path, command=command, dry_run=True)
+    dest = tmp_path / "repo"
+    dest.mkdir()
+    command.responses = [
+        *existing_checkout(dest),
+        response(0, ""),
+        response(128),
+    ]
+
+    with pytest.raises(TaskFailed, match="version 'nope' not found on"):
+        git.repo(URL, dest, version="nope")
+
+
+def test_dry_run_sha_version_verification(tmp_path):
+    # A commit SHA unknown locally cannot be verified without fetching; the
+    # dry run reports the update and notes that a real run verifies it.
+    command = FakeCommandRunner()
+    ctx = make_context(tmp_path, command=command, dry_run=True)
+    dest = tmp_path / "repo"
+    dest.mkdir()
+    command.responses = [
+        *existing_checkout(dest),
+        response(128),
+        response(0, f"{OLD}\n"),
+        response(0, ""),
+    ]
+
+    git.repo(URL, dest, version=SHA)
+
+    assert argvs(command) == [
+        is_repo(str(dest)),
+        ["git", "-C", str(dest), "remote", "get-url", "origin"],
+        ["git", "-C", str(dest), "rev-parse", "--verify", "--quiet", f"{SHA}^{{commit}}"],
+        ["git", "-C", str(dest), "rev-parse", "HEAD"],
+        ["git", "-C", str(dest), "status", "--porcelain", "--untracked-files=no"],
+    ]
+    assert [change.summary for change in ctx.changes] == [f"update {dest} {OLD[:12]}..{SHA[:12]}"]
+    assert ctx.notes == [f"could not verify {SHA} locally; a real run fetches and verifies it"]
+
+    # A commit SHA present locally needs no note.
+    command = FakeCommandRunner()
+    ctx = make_context(tmp_path, command=command, dry_run=True)
+    dest = tmp_path / "known"
+    dest.mkdir()
+    command.responses = [
+        *existing_checkout(dest),
+        response(0, f"{SHA}\n"),
+        response(0, f"{SHA}\n"),
+    ]
+
+    git.repo(URL, dest, version=SHA)
+
+    assert ctx.notes == []
+    assert ctx.changes == []
+
+
+def test_dry_run_remote_query_failure_fails(tmp_path):
+    command = FakeCommandRunner()
+    make_context(tmp_path, command=command, dry_run=True)
+    dest = tmp_path / "repo"
+    dest.mkdir()
+    command.responses = [
+        *existing_checkout(dest),
+        response(128, stderr="fatal: unable to connect\n"),
+    ]
+
+    with pytest.raises(TaskFailed, match="could not query"):
+        git.repo(URL, dest)
+
+
+def test_dry_run_dirty_worktree_blocks_update(tmp_path):
+    command = FakeCommandRunner()
+    ctx = make_context(tmp_path, command=command, dry_run=True)
+    dest = tmp_path / "repo"
+    dest.mkdir()
+    command.responses = [
+        *existing_checkout(dest),
+        ls_remote_head(NEW),
+        response(0, f"{OLD}\n"),
+        response(0, " M file.txt\n"),
+    ]
+
+    with pytest.raises(TaskFailed, match="local changes"):
+        git.repo(URL, dest)
+
+    assert ctx.changes == []
 
 
 def test_non_empty_non_repo_destination_fails(tmp_path):

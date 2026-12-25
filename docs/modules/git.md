@@ -69,6 +69,7 @@ git.repo(
   `version` (`origin/HEAD` for `"HEAD"`, otherwise `origin/<version>` or
   `<version>` itself). When they differ, the checkout is moved with
   `git checkout --force <version>` followed by `git reset --hard <commit>`.
+  In a dry run, the checkout is left unmodified.
 - Changes are reported as `clone <url> into <dest>`,
   `set remote URL of <dest> to <url>`, and
   `update <dest> <before>..<after>`.
@@ -80,9 +81,7 @@ git.repo(
   run kitup itself as root.
 - Network operations set `GIT_TERMINAL_PROMPT=0`, so missing credentials fail
   fast instead of hanging.
-- The fetch during an update only adds objects under `.git`; it never changes
-  `HEAD` or the worktree, so it also runs during `--dry-run` to report
-  accurately. When the origin URL changes, a dry run skips the fetch because
-  the new URL has not been applied.
+- A dry run still contacts the remote to report what would change. When the
+  origin URL changes, it reports the change without contacting either remote.
 - Submodules, archives, bare repositories, separate git directories,
   refspecs, SSH options, and GPG commit verification are out of scope.
