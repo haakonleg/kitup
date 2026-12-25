@@ -159,7 +159,7 @@ def _run(
     if ignore_errors:
         check = False
     elif check is None:
-        check = changed
+        check = True
 
     with timed() as timing:
         process = ctx.run(

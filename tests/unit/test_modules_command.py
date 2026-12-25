@@ -85,6 +85,25 @@ def test_successful_changed_and_unchanged_commands(tmp_path):
     assert result.failed is False
 
 
+def test_changed_false_still_raises_on_failure(tmp_path):
+    """changed=False must not suppress TaskFailed — check defaults to True."""
+    runner = FakeCommandRunner(returncode=1, stderr="bad")
+    make_context(tmp_path, command=runner)
+
+    with pytest.raises(TaskFailed, match="exit code 1"):
+        command.run("false", changed=False)
+
+    # Explicit check=False still opts out of failure checking.
+    runner = FakeCommandRunner(returncode=1, stderr="bad")
+    ctx = make_context(tmp_path, command=runner)
+
+    result = command.run("false", changed=False, check=False)
+
+    assert result.failed is True
+    assert result.changed is False
+    assert ctx.changes == []
+
+
 def test_ignore_errors_returns_failure_results(tmp_path):
     runner = FakeCommandRunner(returncode=2, stdout="out", stderr="bad")
     ctx = make_context(tmp_path, command=runner)
