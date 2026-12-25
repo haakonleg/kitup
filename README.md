@@ -61,7 +61,9 @@ my-machine/
 ```
 
 Bundles group related tasks. An optional `main.py` gives the bundle a display
-name and description. It must call `bundle()` before defining any tasks:
+name and description, or can define tasks directly. Call `bundle()` before
+defining tasks in it, or omit the call and let kitup create the bundle from the
+tasks:
 
 ```python
 # bundles/workstation/main.py

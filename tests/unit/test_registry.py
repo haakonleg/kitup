@@ -567,13 +567,14 @@ def test_task_before_bundle_in_main_is_rejected(tmp_path):
         )
 
 
-def test_task_in_main_without_bundle_is_rejected(tmp_path):
-    with pytest.raises(BundleError, match=r"bundle\(\) must be called before defining tasks"):
-        import_package(
-            tmp_path,
-            {"main.py": "from kitup import task\n\n@task\ndef orphan():\n    pass\n"},
-            entry="main",
-        )
+def test_task_in_main_without_bundle_is_allowed(tmp_path):
+    _, module = import_package(
+        tmp_path,
+        {"main.py": "from kitup import task\n\n@task\ndef orphan():\n    pass\n"},
+        entry="main",
+    )
+
+    assert callable(module.orphan)  # type: ignore[attr-defined]
 
 
 def test_bundle_called_twice_in_main_is_rejected(tmp_path):

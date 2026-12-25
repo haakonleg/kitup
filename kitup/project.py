@@ -379,13 +379,16 @@ def _import_bundle_main(folder: Path, *, package: str) -> ModuleType | None:
 
 
 def _bundle_from_main(module: ModuleType | None, folder: Path, *, package: str, bundle_id: str) -> Bundle:
-    """Return the bundle declared in ``main.py`` or synthesize one from task modules."""
+    """Return the bundle declared in ``main.py`` or synthesize one from its tasks and task modules."""
     bundle = getattr(module, "__kitup_bundle__", None) if module is not None else None
     if bundle is not None:
         if isinstance(bundle, Bundle):
             return bundle
         raise ProjectError(f"bundle {bundle_id!r} has a non-Bundle __kitup_bundle__")
-    return Bundle(path=folder, modules=discover_task_modules(package, folder))
+    created = Bundle(path=folder, modules=discover_task_modules(package, folder))
+    if module is not None:
+        created._adopt_module(module, require_tasks=False)
+    return created
 
 
 def _discover_bundle_var_paths(bundle: Bundle, folder: Path, *, bundle_id: str) -> tuple[Path, ...]:

@@ -5,7 +5,7 @@ import inspect
 import keyword
 import re
 import sys
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from itertools import count
@@ -283,14 +283,18 @@ class Bundle:
 
     def _adopt_modules(self, modules: tuple[ModuleType, ...]) -> None:
         for module in modules:
-            specs = _module_task_specs(module)
-            if not specs:
-                raise BundleError(
-                    f"task module {module.__name__!r} does not register any tasks; "
-                    "rename it to a _private helper or list task modules explicitly"
-                )
-            for spec in specs:
-                self._add_task(spec)
+            self._adopt_module(module)
+
+    def _adopt_module(self, module: ModuleType, *, require_tasks: bool = True) -> None:
+        """Copy a module's task declarations into this bundle."""
+        specs = _namespace_task_specs(vars(module))
+        if not specs and require_tasks:
+            raise BundleError(
+                f"task module {module.__name__!r} does not register any tasks; "
+                "rename it to a _private helper or list task modules explicitly"
+            )
+        for spec in specs:
+            self._add_task(spec)
 
     def _add_task(self, spec: TaskSpec) -> None:
         if self._frozen:
@@ -391,10 +395,13 @@ def bundle(
 ) -> Bundle:
     """Create a bundle and register it on the calling ``main.py`` module.
 
-    Call this before defining any tasks in a bundle folder's ``main.py``. The
+    In a bundle folder's ``main.py``, call this before defining tasks. The
     return value may be assigned but does not need to be: when the caller is a
     ``main.py`` module, the new bundle is attached to it as ``__kitup_bundle__``
     for discovery. Elsewhere it simply constructs a bundle.
+
+    A ``main.py`` that only defines tasks does not need to call this function;
+    discovery creates a bundle for it automatically.
 
     When ``modules`` is omitted inside ``main.py``, sibling ``*.py`` task modules
     are discovered automatically; elsewhere the bundle starts with no tasks.
@@ -420,6 +427,9 @@ def bundle(
         if not isinstance(existing, Bundle):
             raise BundleError(f"{MAIN_FILE} has a non-Bundle __kitup_bundle__")
         raise BundleError(f"bundle() must be called at most once in {MAIN_FILE}")
+
+    if is_main and _namespace_task_specs(caller):
+        raise BundleError(f"bundle() must be called before defining tasks in {MAIN_FILE}")
 
     if path is None:
         path = _caller_dir(caller_file)
@@ -528,14 +538,15 @@ def discover_task_modules(package: str, folder: Path) -> tuple[ModuleType, ...]:
     return tuple(modules)
 
 
-def _module_task_specs(module: ModuleType) -> tuple[TaskSpec, ...]:
-    """Return the task declarations made in ``module``, in declaration order."""
+def _namespace_task_specs(namespace: Mapping[str, Any]) -> tuple[TaskSpec, ...]:
+    """Return the task declarations made in a module namespace, in declaration order."""
+    module_name = namespace.get("__name__")
     found: dict[int, TaskSpec] = {}
-    for value in vars(module).values():
+    for value in namespace.values():
         if not inspect.isfunction(value):
             continue
         for spec in getattr(value, _SPECS_ATTR, ()):
-            if isinstance(spec, TaskSpec) and spec.declared_in == module.__name__:
+            if isinstance(spec, TaskSpec) and spec.declared_in == module_name:
                 found[spec.order] = spec
     return tuple(found[order] for order in sorted(found))
 
@@ -637,23 +648,19 @@ def task(
     """Declare a task for the module's bundle.
 
     The task is recorded on the calling module and registered when the module
-    is discovered or listed in a bundle's ``modules`` argument. In a bundle
-    folder's ``main.py``, ``bundle()`` must be called first; tasks declared
-    after it are registered on that bundle directly. A ``when`` callable is
+    is discovered or listed in a bundle's ``modules`` argument. Tasks declared
+    in a bundle folder's ``main.py`` belong to its bundle; when ``main.py`` does
+    not call ``bundle()``, discovery creates one for it. A ``when`` callable is
     evaluated at task start; returning false skips the task.
     """
     tag_values = _normalize_tags(tags)
     caller = sys._getframe(1).f_globals
-    caller_file = caller.get("__file__")
     declared_in = caller.get("__name__")
-    is_main = _is_main_file(caller_file)
 
     def register(func: TaskFunc, task_name: str | None) -> TaskFunc:
         owner = caller.get("__kitup_bundle__")
         if isinstance(owner, Bundle):
             return owner._register_task(func, task_name, tag_values, description, when=when)
-        if is_main:
-            raise BundleError(f"bundle() must be called before defining tasks in {MAIN_FILE}")
         spec = _make_task_spec(func, task_name, tag_values, description, when=when, declared_in=declared_in)
         existing = getattr(func, _SPECS_ATTR, ())
         setattr(func, _SPECS_ATTR, (*existing, spec))

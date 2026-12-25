@@ -188,6 +188,41 @@ def test_main_defines_inline_tasks_after_discovered_modules(tmp_path):
     assert [task.func.__name__ for task in bundle.tasks] == ["discovered", "inline"]
 
 
+def test_main_defines_tasks_without_calling_bundle(tmp_path):
+    make_project(
+        tmp_path,
+        bundles={
+            "base": {
+                "main.py": ("from kitup import task\n\n@task\ndef inline(ctx):\n    ctx.changed(summary='inline')\n"),
+            }
+        },
+    )
+
+    project = load_project(tmp_path)
+    (bundle,) = project.bundles
+
+    assert bundle.id == "base"
+    assert bundle.name == "base"
+    assert [task.id for task in bundle.tasks] == ["base.inline"]
+
+
+def test_main_tasks_without_bundle_run_after_discovered_modules(tmp_path):
+    make_project(
+        tmp_path,
+        bundles={
+            "base": {
+                "main.py": "from kitup import task\n\n@task\ndef inline():\n    pass\n",
+                "tasks.py": task_source("discovered"),
+            }
+        },
+    )
+
+    project = load_project(tmp_path)
+    (bundle,) = project.bundles
+
+    assert [task.func.__name__ for task in bundle.tasks] == ["discovered", "inline"]
+
+
 def test_bundle_init_py_is_ignored(tmp_path):
     make_project(
         tmp_path,

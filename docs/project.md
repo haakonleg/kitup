@@ -16,7 +16,7 @@ kitup apply my-machine -n
 my-machine/                     # project root
 ├── bundles/
 │   └── base/                   # one directory per bundle; the folder name is the bundle id
-│       ├── main.py             # optional; declares the bundle
+│       ├── main.py             # optional; declares the bundle or tasks
 │       ├── packages.py         # task module
 │       ├── files/              # bundle resources
 │       └── vars/               # optional; bundle-scoped variable values
@@ -50,8 +50,10 @@ a valid Python identifier, and is used in task ids and dependency references. An
 optional numeric prefix such as `01_setup` orders bundles and is stripped from
 the id; see [Run order](#run-order).
 
-The optional `main.py` describes the bundle and may also define tasks. It must
-stay declarative and call `bundle(...)` before defining any tasks:
+The optional `main.py` describes the bundle and may also define tasks. Call
+`bundle(...)` to set the display name and description before declaring any
+tasks, or omit it and let kitup create the bundle from `main.py` and its task
+modules:
 
 ```python
 # bundles/base/main.py
@@ -66,7 +68,10 @@ bundle id. The description is optional. Calling `bundle()` more than once in one
 
 `bundle()` returns the bundle when you need the object, but the return value can
 be discarded: calls made from `main.py` register the bundle automatically. Tasks
-declared after `bundle()` in `main.py` belong to that bundle.
+declared after `bundle()` in `main.py` belong to that bundle. A `main.py` that
+only defines tasks does not need to call `bundle()`; its bundle uses the folder
+id as both its id and display name. When `bundle()` is called, it must come
+before any task declarations.
 
 ### Run order
 
@@ -224,10 +229,11 @@ def configure_optional_tools() -> None: ...
 
 `@condition` predicates are memoized once per run.
 
-Use a plain `@task` for tasks declared inline in `main.py` after `bundle()`, or
-`@bundle.task` with the bundle returned by `bundle()`. Both accept the same
-forms. Task ids are `<bundle id>.<function name>` and must be unique within a
-bundle. Declaring a task before `bundle()` in `main.py` is an error.
+Use a plain `@task` for tasks declared inline in `main.py`, with or without a
+`bundle()` call, or `@bundle.task` with the bundle returned by `bundle()`. Both
+accept the same forms. Task ids are `<bundle id>.<function name>` and must be
+unique within a bundle. If `main.py` calls `bundle()`, declare tasks after it;
+declaring a task before `bundle()` is an error.
 
 Read variables with the `vars` proxy. Reach the rest of the task context with
 the `ctx` proxy exported from the package root:
