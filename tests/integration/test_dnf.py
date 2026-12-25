@@ -1,5 +1,6 @@
 """Integration tests for real dnf5 behavior."""
 
+import shutil
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -222,3 +223,100 @@ def test_repository_add_and_remove(tmp_path: Path) -> None:
     )
     assert run_kitup("apply", remove_root) == 0
     assert not installed_path.exists()
+
+
+def test_install_with_refresh_after_adding_repository(tmp_path: Path) -> None:
+    repo_source = tmp_path / "kitup-test.repo"
+    repo_source.write_text(
+        f"[kitup-test]\nname=kitup test fixture\nbaseurl=file://{TEST_REPO}\nenabled=1\ngpgcheck=0\n",
+        encoding="utf-8",
+    )
+    installed_repo = dnf_reposdir() / "kitup-test.repo"
+    backup = tmp_path / "kitup-test.repo.backup"
+    run(sudo("cp", str(installed_repo), str(backup)))
+    run(sudo("rm", "-f", str(installed_repo)))
+    try:
+        root = write_bundle(
+            tmp_path / "refresh",
+            "dnf_refresh_install",
+            f"""
+            from kitup.modules import dnf
+
+            @task("add repository and install with refresh")
+            def install_refreshed():
+                dnf.repository({str(repo_source)!r})
+                dnf.packages([{TEST_PACKAGE!r}], refresh=True)
+            """,
+        )
+        assert run_kitup("apply", root) == 0
+        assert rpm_installed()
+        assert installed_repo.is_file()
+    finally:
+        run(sudo("cp", str(backup), str(installed_repo)), check=False)
+
+
+def test_install_with_repo_selection(tmp_path: Path) -> None:
+    root = write_bundle(
+        tmp_path,
+        "dnf_repo_selection",
+        f"""
+        from kitup.modules import dnf
+
+        @task("install from the fixture repository only")
+        def install_selected():
+            dnf.packages(
+                [{TEST_PACKAGE!r}],
+                allowerasing=True,
+                disablerepo="*",
+                enablerepo=["kitup-test"],
+            )
+        """,
+    )
+    assert run_kitup("apply", root) == 0
+    assert rpm_installed()
+
+
+def test_repository_from_bundle_files(tmp_path: Path) -> None:
+    root = write_bundle(
+        tmp_path,
+        "dnf_repo_files",
+        """
+        from kitup.modules import dnf
+
+        @task("add repository from bundle files")
+        def add_repository():
+            dnf.repository("kitup-extra.repo")
+        """,
+    )
+    files_dir = root / "bundles" / "dnf_repo_files" / "files"
+    files_dir.mkdir()
+    (files_dir / "kitup-extra.repo").write_text(
+        f"[kitup-extra]\nname=kitup extra fixture\nbaseurl=file://{TEST_REPO}\nenabled=1\ngpgcheck=0\n",
+        encoding="utf-8",
+    )
+    installed = dnf_reposdir() / "kitup-extra.repo"
+    run(sudo("rm", "-f", str(installed)), check=False)
+    try:
+        assert run_kitup("apply", root) == 0
+        assert installed.is_file()
+    finally:
+        run(sudo("rm", "-f", str(installed)), check=False)
+
+
+def test_rpm_from_bundle_files(tmp_path: Path) -> None:
+    root = write_bundle(
+        tmp_path,
+        "dnf_rpm_files",
+        f"""
+        from kitup.modules import dnf
+
+        @task("install RPM from bundle files")
+        def install_rpm():
+            dnf.rpm({TEST_RPM.name!r})
+        """,
+    )
+    files_dir = root / "bundles" / "dnf_rpm_files" / "files"
+    files_dir.mkdir()
+    shutil.copy(TEST_RPM, files_dir / TEST_RPM.name)
+    assert run_kitup("apply", root) == 0
+    assert rpm_installed()

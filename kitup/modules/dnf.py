@@ -41,18 +41,29 @@ def packages(
     group: bool = False,
     weak_deps: bool = False,
     exclude: Iterable[str] | str | None = None,
+    refresh: bool = False,
+    allowerasing: bool = False,
+    enablerepo: Iterable[str] | str | None = None,
+    disablerepo: Iterable[str] | str | None = None,
 ) -> CallResult:
     """Ensure packages or package groups are present or absent.
 
-    Names beginning with ``@`` are treated as package groups.
+    Names beginning with ``@`` are treated as package groups. With
+    ``refresh=True`` the cache is refreshed before installing.
+    ``disablerepo`` applies before ``enablerepo``, so ``disablerepo="*"``
+    with ``enablerepo=["myrepo"]`` installs only from ``myrepo``.
     """
     ctx = current_context()
     require_state(state, "package")
+    require_bool(refresh, "refresh")
+    require_bool(allowerasing, "allowerasing")
     wanted = unique_strings(normalize_strings(names))
     require_collection(wanted, "package names")
     require_texts(wanted, "package name")
 
-    excluded = _normalize_excludes(exclude)
+    excluded = _normalize_string_list(exclude, "excluded package")
+    enabled_repos = _normalize_string_list(enablerepo, "enabled repository")
+    disabled_repos = _normalize_string_list(disablerepo, "disabled repository")
     group_names, package_names = _split_names(wanted, group=group)
     if state == "present":
         result = _ensure_present(
@@ -62,10 +73,20 @@ def packages(
             weak_deps=weak_deps,
             exclude=excluded,
             explicit_group=group,
+            refresh=refresh,
+            allowerasing=allowerasing,
+            enablerepo=enabled_repos,
+            disablerepo=disabled_repos,
         )
     else:
         if excluded:
             raise TaskFailed("exclude is only supported when state is 'present'")
+        if refresh:
+            raise TaskFailed("refresh is only supported when state is 'present'")
+        if allowerasing:
+            raise TaskFailed("allowerasing is only supported when state is 'present'")
+        if enabled_repos or disabled_repos:
+            raise TaskFailed("enablerepo and disablerepo are only supported when state is 'present'")
         result = _ensure_absent(
             ctx,
             group_names=group_names,
@@ -195,8 +216,9 @@ def _copr_configured(output: str, project: str) -> bool:
 def repository(source: str | Path | None = None, *, state: State = "present", name: str | None = None) -> CallResult:
     """Ensure a repository from a .repo file is present or absent.
 
-    URLs are passed through, while relative local paths resolve from the
-    current working directory.
+    URLs are passed through. Relative local paths resolve against the
+    bundle's merged ``files`` view, so project overlays apply; absolute
+    paths are used as-is.
     """
     ctx = current_context()
     require_state(state, "repository")
@@ -207,7 +229,7 @@ def repository(source: str | Path | None = None, *, state: State = "present", na
         require_path(source, "repository source")
         if name is not None:
             require_text(name, "repository name")
-        resolved_source = _resolve_dnf_source(source)
+        resolved_source = _resolve_dnf_source(ctx, source)
         filename = _repo_filename(resolved_source, name)
         path = _repository_path(ctx, filename)
         if path.exists():
@@ -242,8 +264,9 @@ def repository(source: str | Path | None = None, *, state: State = "present", na
 def rpm(sources: str | Path | Iterable[str | Path]) -> CallResult:
     """Install release RPMs from URLs or local paths.
 
-    URLs are passed through, while relative local paths resolve from the
-    current working directory.
+    URLs are passed through. Relative local paths resolve against the
+    bundle's merged ``files`` view, so project overlays apply; absolute
+    paths are used as-is.
     """
     ctx = current_context()
     if isinstance(sources, (str, Path)):
@@ -253,7 +276,7 @@ def rpm(sources: str | Path | Iterable[str | Path]) -> CallResult:
     for source in validated:
         require_path(source, "RPM source")
 
-    wanted = unique_strings(_resolve_dnf_source(source) for source in validated)
+    wanted = unique_strings(_resolve_dnf_source(ctx, source) for source in validated)
     labels = [Path(urlparse(source).path).name or source for source in wanted]
     names = _rpm_source_names(ctx, wanted)
     missing = _missing_packages(ctx, names)
@@ -322,6 +345,10 @@ def _ensure_present(
     weak_deps: bool,
     exclude: list[str],
     explicit_group: bool,
+    refresh: bool,
+    allowerasing: bool,
+    enablerepo: list[str],
+    disablerepo: list[str],
 ) -> CallResult:
     missing_groups = _missing_group_names(ctx, group_names)
     missing_packages = _missing_packages(ctx, package_names)
@@ -336,9 +363,15 @@ def _ensure_present(
 
     added = _affected_names(missing_groups, missing_packages)
     options: list[str] = []
+    if refresh:
+        options.append("--refresh")
+    if allowerasing:
+        options.append("--allowerasing")
     if not weak_deps:
         options.append("--setopt=install_weak_deps=False")
     options.extend(f"--exclude={item}" for item in exclude)
+    options.extend(f"--disablerepo={repo}" for repo in disablerepo)
+    options.extend(f"--enablerepo={repo}" for repo in enablerepo)
 
     specs = _display_names(missing_groups, missing_packages)
     command: list[str]
@@ -373,12 +406,12 @@ def _ensure_present(
     return result
 
 
-def _resolve_dnf_source(source: str | Path) -> str:
-    """Return a URL unchanged or expand a local path from the working directory."""
+def _resolve_dnf_source(ctx: TaskContext, source: str | Path) -> str:
+    """Return a URL unchanged or resolve a local path like other module sources."""
     text = str(source)
     if urlparse(text).scheme:
         return text
-    return str(expand_path(text, error=TaskFailed))
+    return str(ctx.resolve_source(source))
 
 
 def _rpm_source_names(ctx: TaskContext, sources: list[str]) -> list[str]:
@@ -438,12 +471,12 @@ def _add_repository_command(ctx: TaskContext, source: str | Path, filename: str)
     ]
 
 
-def _normalize_excludes(exclude: Iterable[str] | str | None) -> list[str]:
-    if exclude is None:
+def _normalize_string_list(values: Iterable[str] | str | None, label: str) -> list[str]:
+    if values is None:
         return []
-    values = unique_strings(normalize_strings(exclude))
-    require_texts(values, "excluded package")
-    return values
+    normalized = unique_strings(normalize_strings(values))
+    require_texts(normalized, label)
+    return normalized
 
 
 def _normalize_config_value(value: object) -> str:

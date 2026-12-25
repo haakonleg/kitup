@@ -6,7 +6,7 @@ RPM package, package-group, repository, and dnf.conf configuration management us
 from kitup.modules import dnf
 ```
 
-## `packages(names, *, state="present", group=False, weak_deps=False, exclude=None)`
+## `packages(names, *, state="present", group=False, weak_deps=False, exclude=None, refresh=False, allowerasing=False, enablerepo=None, disablerepo=None)`
 
 Ensure packages or groups are present or absent.
 
@@ -18,6 +18,10 @@ Ensure packages or groups are present or absent.
 - `weak_deps` — when `False`, install without weak dependencies.
 - `exclude` — package name or iterable of names/globs to exclude during
   installation.
+- `refresh` — refresh dnf's cache before installing.
+- `allowerasing` — allow dnf to remove conflicting installed packages.
+- `enablerepo`, `disablerepo` — repository IDs (globs allowed) to enable or
+  disable for the install.
 
 ### Result fields
 
@@ -31,6 +35,8 @@ dnf.packages(
     ["@multimedia", "ripgrep"],
     exclude=["PackageKit-gstreamer-plugin"],
 )
+dnf.packages(["new-tool"], refresh=True)
+dnf.packages(["tool"], disablerepo="*", enablerepo=["myrepo"])
 dnf.packages(["old-tool"], state="absent")
 ```
 
@@ -90,8 +96,9 @@ Manage a repository from a `.repo` file.
 ### Parameters
 
 - `source` — local path or URL of a `.repo` file; required for `"present"`.
-  Relative local paths resolve from the current working directory. Absolute
-  paths or URLs are used as-is. `~` is expanded.
+  Relative paths use the project and bundle lookup described in
+  [Projects](../project.md#resources). Absolute paths and URLs are used as-is.
+  `~` is expanded.
 - `state="present"` adds the repository; `"absent"` removes the installed
   repository file.
 - `name` — installed filename. Required for `"absent"`; for `"present"` it
@@ -113,9 +120,10 @@ Install one or more release RPMs from URLs or local paths.
 
 ### Parameters
 
-- `sources` — a single source or an iterable. Local paths resolve from the
-  current working directory. URLs and absolute paths are used as-is, and `~` is
-  expanded.
+- `sources` — a single source or an iterable of URLs or local paths. Relative
+  paths use the project and bundle lookup described in
+  [Projects](../project.md#resources). Absolute paths and URLs are used as-is.
+  `~` is expanded.
 
 ### Result fields
 
@@ -169,7 +177,8 @@ dnf.config(
 
 ## Notes
 
-- `exclude` is only valid with `state="present"`.
+- `exclude`, `refresh`, `allowerasing`, `enablerepo`, `disablerepo` require
+  `state="present"`.
 - Mutating operations request sudo themselves.
 - `config()` edits `/etc/dnf/dnf.conf` by default; dnf reads the file on every
   run, so no reload is needed after a change.

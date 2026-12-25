@@ -4,6 +4,7 @@ import pytest
 
 from kitup.errors import TaskFailed
 from kitup.modules import dnf
+from kitup.registry import Bundle
 
 from .helpers import (
     FakeCommandRunner,
@@ -91,6 +92,148 @@ def test_present_install_scenarios(tmp_path):
         "--exclude=bar",
         "git",
     ]
+
+
+def test_refresh_scenarios(tmp_path):
+    # refresh is forwarded to dnf
+    command = FakeCommandRunner()
+    command.responses = [
+        response(1, "package vim is not installed\n"),
+        response(0),
+        response(0, "vim\n"),
+    ]
+    ctx = make_context(tmp_path, command=command)
+
+    dnf.packages(["vim"], refresh=True)
+
+    assert command.calls[1][0] == [
+        "dnf5",
+        "install",
+        "-y",
+        "--refresh",
+        "--setopt=install_weak_deps=False",
+        "vim",
+    ]
+    assert command.calls[1][1]["sudo"] is True
+    assert ctx.changes[0].summary == "+vim"
+
+    # refresh also applies to group installs
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "Installed groups:\n base\n"),
+        response(0),
+        response(0, "Installed groups:\n base\n desktop\n"),
+    ]
+    make_context(tmp_path, command=command)
+
+    dnf.packages(["desktop"], group=True, refresh=True)
+
+    assert command.calls[1][0] == [
+        "dnf5",
+        "group",
+        "install",
+        "-y",
+        "--refresh",
+        "--setopt=install_weak_deps=False",
+        "desktop",
+    ]
+
+    # nothing missing means no change
+    command = FakeCommandRunner()
+    command.responses = [response(0, "git\n")]
+    ctx = make_context(tmp_path, command=command)
+
+    dnf.packages(["git"], refresh=True)
+
+    assert argvs(command) == [["rpm", "-q", "--queryformat", "%{NAME}\n", "git"]]
+    assert ctx.changes == []
+
+    # dry run reports the pending install without running dnf
+    command = FakeCommandRunner()
+    command.responses = [response(1, "package git is not installed\n")]
+    ctx = make_context(tmp_path, dry_run=True, command=command)
+
+    dnf.packages(["git"], refresh=True)
+
+    assert argvs(command) == [["rpm", "-q", "--queryformat", "%{NAME}\n", "git"]]
+    assert ctx.changes[0].summary == "+git"
+
+
+def test_allowerasing_and_repo_selection_scenarios(tmp_path):
+    # options compose in order; disablerepo precedes enablerepo
+    command = FakeCommandRunner()
+    command.responses = [
+        response(1, "package vim is not installed\n"),
+        response(0),
+        response(0, "vim\n"),
+    ]
+    ctx = make_context(tmp_path, command=command)
+
+    dnf.packages(
+        ["vim"],
+        refresh=True,
+        allowerasing=True,
+        exclude=["foo"],
+        enablerepo=["myrepo", "other"],
+        disablerepo="*",
+    )
+
+    assert command.calls[1][0] == [
+        "dnf5",
+        "install",
+        "-y",
+        "--refresh",
+        "--allowerasing",
+        "--setopt=install_weak_deps=False",
+        "--exclude=foo",
+        "--disablerepo=*",
+        "--enablerepo=myrepo",
+        "--enablerepo=other",
+        "vim",
+    ]
+    assert command.calls[1][1]["sudo"] is True
+    assert ctx.changes[0].summary == "+vim"
+
+    # repo selection also applies to group installs
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "Installed groups:\n base\n"),
+        response(0),
+        response(0, "Installed groups:\n base\n desktop\n"),
+    ]
+    make_context(tmp_path, command=command)
+
+    dnf.packages(["desktop"], group=True, enablerepo="myrepo")
+
+    assert command.calls[1][0] == [
+        "dnf5",
+        "group",
+        "install",
+        "-y",
+        "--setopt=install_weak_deps=False",
+        "--enablerepo=myrepo",
+        "desktop",
+    ]
+
+    # options are inert when nothing is missing
+    command = FakeCommandRunner()
+    command.responses = [response(0, "git\n")]
+    ctx = make_context(tmp_path, command=command)
+
+    dnf.packages(["git"], allowerasing=True, enablerepo=["myrepo"], disablerepo=["other"])
+
+    assert argvs(command) == [["rpm", "-q", "--queryformat", "%{NAME}\n", "git"]]
+    assert ctx.changes == []
+
+    # dry run reports the pending install without running dnf
+    command = FakeCommandRunner()
+    command.responses = [response(1, "package git is not installed\n")]
+    ctx = make_context(tmp_path, dry_run=True, command=command)
+
+    dnf.packages(["git"], allowerasing=True, disablerepo="*")
+
+    assert argvs(command) == [["rpm", "-q", "--queryformat", "%{NAME}\n", "git"]]
+    assert ctx.changes[0].summary == "+git"
 
 
 def test_group_install_scenarios(tmp_path):
@@ -265,6 +408,20 @@ def test_invalid_arguments_are_errors(tmp_path):
 
     with pytest.raises(TaskFailed, match="only supported"):
         dnf.packages(["git"], state="absent", exclude=["foo"])
+    with pytest.raises(TaskFailed, match="only supported"):
+        dnf.packages(["git"], state="absent", refresh=True)
+    with pytest.raises(TaskFailed, match="only supported"):
+        dnf.packages(["git"], state="absent", allowerasing=True)
+    with pytest.raises(TaskFailed, match="only supported"):
+        dnf.packages(["git"], state="absent", enablerepo=["foo"])
+    with pytest.raises(TaskFailed, match="only supported"):
+        dnf.packages(["git"], state="absent", disablerepo=["foo"])
+    with pytest.raises(TaskFailed, match="must be a boolean"):
+        dnf.packages(["git"], refresh="yes")
+    with pytest.raises(TaskFailed, match="must be a boolean"):
+        dnf.packages(["git"], allowerasing="yes")
+    with pytest.raises(TaskFailed, match="must not be empty"):
+        dnf.packages(["git"], enablerepo=[""])
     with pytest.raises(TaskFailed, match="invalid package state"):
         dnf.packages(["git"], state="unknown")
     with pytest.raises(TaskFailed, match="invalid package state"):
@@ -503,6 +660,79 @@ def test_repository_scenarios(tmp_path):
     dnf.repository(state="absent", name="tool.repo")
     assert argvs(command) == [["dnf5", "--dump-main-config"]]
     assert ctx.changes == []
+
+
+def test_sources_resolve_relative_to_the_bundle(tmp_path):
+    bundle_dir = tmp_path / "bundles" / "base"
+    files_dir = bundle_dir / "files"
+    files_dir.mkdir(parents=True)
+    (files_dir / "tool.repo").write_text("[tool]\n")
+    (files_dir / "tool-release-1-1.noarch.rpm").write_bytes(b"rpm")
+    nested_dir = bundle_dir / "nested"
+    nested_dir.mkdir()
+    (nested_dir / "extra.repo").write_text("[extra]\n")
+
+    bundle = Bundle("base", path=bundle_dir)
+    bundle.task("Task")(lambda: None)
+
+    reposdir = tmp_path / "repos.d"
+    reposdir.mkdir()
+
+    def context(command, responses):
+        command.responses = responses
+        ctx = make_context(tmp_path, command=command)
+        ctx.begin_task(bundle.tasks[0])
+        return ctx
+
+    # a bare name resolves inside the bundle's merged files view
+    command = FakeCommandRunner()
+    ctx = context(command, [response(0, f"reposdir = {reposdir}\n"), response(0)])
+    dnf.repository("tool.repo")
+    assert command.calls[1][0] == [
+        "dnf5",
+        "config-manager",
+        "addrepo",
+        f"--from-repofile={files_dir / 'tool.repo'}",
+        "--save-filename=tool.repo",
+    ]
+    assert call_data(ctx.changes[0])["repository"] == str(files_dir / "tool.repo")
+
+    # any other relative path resolves against the bundle directory
+    command = FakeCommandRunner()
+    context(command, [response(0, f"reposdir = {reposdir}\n"), response(0)])
+    dnf.repository("nested/extra.repo")
+    assert command.calls[1][0] == [
+        "dnf5",
+        "config-manager",
+        "addrepo",
+        f"--from-repofile={nested_dir / 'extra.repo'}",
+        "--save-filename=extra.repo",
+    ]
+
+    # rpm sources resolve the same way
+    command = FakeCommandRunner()
+    context(
+        command,
+        [
+            response(0, "tool-release\n"),
+            response(1, "package tool-release is not installed\n"),
+            response(0),
+        ],
+    )
+    dnf.rpm("tool-release-1-1.noarch.rpm")
+    assert command.calls[0][0] == [
+        "dnf5",
+        "repoquery",
+        "--queryformat",
+        "%{name}\n",
+        str(files_dir / "tool-release-1-1.noarch.rpm"),
+    ]
+    assert command.calls[2][0] == [
+        "dnf5",
+        "install",
+        "-y",
+        str(files_dir / "tool-release-1-1.noarch.rpm"),
+    ]
 
 
 def test_config_set_absent_and_dry_run(tmp_path):
