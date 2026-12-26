@@ -5,7 +5,9 @@ import pytest
 
 import kitup
 from kitup import cli
+from kitup.cli import apply as cli_apply
 from kitup.errors import PrivilegeError, TaskFailed
+from kitup.privileges import PrivilegeManager
 
 from ..helpers import make_project, write
 
@@ -13,7 +15,7 @@ from ..helpers import make_project, write
 @pytest.fixture(autouse=True)
 def fake_facts(monkeypatch):
     monkeypatch.setattr(
-        cli,
+        cli_apply,
         "collect_facts",
         lambda: {
             "hostname": "host",
@@ -106,7 +108,7 @@ def test_list_and_check_do_not_collect_facts(tmp_path, monkeypatch):
     def fail():
         raise AssertionError("collect_facts called")
 
-    monkeypatch.setattr(cli, "collect_facts", fail)
+    monkeypatch.setattr(cli_apply, "collect_facts", fail)
 
     assert cli.main(["list", str(tmp_path), "--no-color"]) == 0
     assert cli.main(["check", str(tmp_path), "--no-color"]) == 0
@@ -459,7 +461,7 @@ def test_sudo_validation_failure_is_exit_2(tmp_path, capsys, monkeypatch):
     def fail_validation(self):
         raise PrivilegeError("no credentials")
 
-    monkeypatch.setattr(cli.PrivilegeManager, "validate", fail_validation)
+    monkeypatch.setattr(PrivilegeManager, "validate", fail_validation)
 
     code = cli.main(["apply", str(tmp_path), "-s"])
 
@@ -485,8 +487,8 @@ def test_apply_closes_context_on_failure(tmp_path, capsys, monkeypatch):
         def run(self):
             raise TaskFailed("boom")
 
-    monkeypatch.setattr(cli, "TaskContext", Context)
-    monkeypatch.setattr(cli, "Runner", Runner)
+    monkeypatch.setattr(cli_apply, "TaskContext", Context)
+    monkeypatch.setattr(cli_apply, "Runner", Runner)
     make_project(tmp_path, bundles={"base": task_source("run")})
 
     code = cli.main(["apply", str(tmp_path)])

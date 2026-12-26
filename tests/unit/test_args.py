@@ -97,3 +97,49 @@ def test_list_modules_command_is_parsed(parser):
     assert args.command == "list-modules"
     assert args.project_dir == "machine"
     assert args.verbose is True
+
+
+_COMMON_ATTRIBUTES = {"command", "project_dir", "verbose", "no_color", "no_pycache"}
+_LIST_ATTRIBUTES = _COMMON_ATTRIBUTES | {
+    "bundle_path",
+    "files_path",
+    "modules_path",
+    "var_file",
+    "include_bundles",
+    "exclude_bundles",
+    "include_vars",
+    "exclude_vars",
+}
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["init", "machine"], _COMMON_ATTRIBUTES | {"force"}),
+        (["list-modules"], _COMMON_ATTRIBUTES | {"modules_path"}),
+        (["list"], _LIST_ATTRIBUTES),
+        (["check"], _LIST_ATTRIBUTES),
+        (["apply"], _LIST_ATTRIBUTES | {"dry_run", "diff", "sudo", "tags", "skip_tags"}),
+    ],
+)
+def test_apply_defaults_fill_exactly_the_parsed_commands_options(parser, argv, expected):
+    args = parser.parse_args(argv)
+    cli.apply_defaults(args)
+
+    assert set(vars(args)) == expected
+
+
+def test_apply_defaults_use_the_option_table_values(parser):
+    args = parser.parse_args(["apply"])
+    cli.apply_defaults(args)
+
+    assert args.project_dir is None
+    assert args.dry_run is False
+    assert args.diff is False
+    assert args.sudo is False
+    assert args.tags == ()
+    assert args.skip_tags == ()
+    assert args.include_bundles == ()
+    assert args.bundle_path == ()
+    assert args.var_file == ()
+    assert args.verbose is False

@@ -19,6 +19,7 @@ for variables, facts, and task results.
 
 ```text
 kitup/             # CLI, project loading, resolution, and run orchestration
+├── cli/             # command-line interface (options, dispatch, rendering, scaffolding)
 ├── modules/       # built-in idempotent task modules
 ├── host_facts.py  # host fact collection
 ├── variables.py   # variable file loading and merging

@@ -196,3 +196,14 @@ def test_unreadable_preset_is_an_error(tmp_path):
 
     with pytest.raises(PresetError, match="cannot read preset"):
         read_preset_tokens(tmp_path / "laptop")
+
+
+def test_defaults_after_preset_merge_are_per_command(tmp_path):
+    make_project(tmp_path, preset={"laptop": "--include-bundles base\n--dry-run\n"})
+
+    args, _ = parse_with_presets(cli.build_parser(), ["list", str(tmp_path), "--preset", "laptop"], root=tmp_path)
+    cli.apply_defaults(args)
+
+    assert args.include_bundles == ["base"]
+    assert args.verbose is False
+    assert not hasattr(args, "dry_run")
