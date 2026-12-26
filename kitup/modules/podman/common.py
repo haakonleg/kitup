@@ -4,7 +4,6 @@ import hashlib
 import json
 import re
 import shlex
-import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -34,8 +33,6 @@ RESTART_POLICIES: Final[tuple[str, ...]] = (
 CONTAINER_STATUSES: Final[frozenset[str]] = frozenset(
     {"created", "initialized", "running", "stopped", "exited", "paused", "removing", "stopping"}
 )
-_CONTAINER_MISSING_MARKERS: Final[tuple[str, ...]] = ("no such container", "no container with name or id")
-_IMAGE_MISSING_MARKERS: Final[tuple[str, ...]] = ("image not known", "no such image")
 IMAGE_TRANSPORTS: Final[tuple[str, ...]] = (
     "containers-storage:",
     "dir:",
@@ -122,17 +119,21 @@ def is_transport_reference(name: str) -> bool:
     return name.startswith(IMAGE_TRANSPORTS)
 
 
-def _is_missing(result: subprocess.CompletedProcess[str], markers: tuple[str, ...]) -> bool:
-    """Return whether a failed inspect probe reports a missing resource."""
-    return result.returncode == 125 and any(marker in result.stderr.lower() for marker in markers)
-
-
 def image_exists(ctx: TaskContext, podman_command: str, name: str, *, sudo: bool) -> bool:
     """Return whether an image exists locally."""
     result = ctx.probe(podman_command, "image", "exists", name, sudo=sudo)
     if result.returncode == 1:
         return False
     require_success(result, f"could not check image: {name}")
+    return True
+
+
+def _container_exists(ctx: TaskContext, podman_command: str, name: str, *, sudo: bool) -> bool:
+    """Return whether a container exists locally."""
+    result = ctx.probe(podman_command, "container", "exists", name, sudo=sudo)
+    if result.returncode == 1:
+        return False
+    require_success(result, f"could not check container: {name}")
     return True
 
 
@@ -145,31 +146,26 @@ def image_id(ctx: TaskContext, podman_command: str, name: str, *, sudo: bool) ->
 
 def image_id_or_none(ctx: TaskContext, podman_command: str, name: str, *, sudo: bool) -> str | None:
     """Return an image ID, or ``None`` when the image is missing."""
-    result = ctx.probe(podman_command, "image", "inspect", "--format", "{{.Id}}", name, sudo=sudo)
-    if result.returncode != 0:
-        if _is_missing(result, _IMAGE_MISSING_MARKERS):
-            return None
-        require_success(result, f"could not inspect image: {name}")
-    return result.stdout.strip()
+    if not image_exists(ctx, podman_command, name, sudo=sudo):
+        return None
+    return image_id(ctx, podman_command, name, sudo=sudo)
 
 
 def container_status(ctx: TaskContext, podman_command: str, name: str, *, sudo: bool) -> str | None:
     """Return a container status, or ``None`` when it does not exist."""
+    if not _container_exists(ctx, podman_command, name, sudo=sudo):
+        return None
     result = ctx.probe(podman_command, "container", "inspect", "--format", "{{.State.Status}}", name, sudo=sudo)
-    if result.returncode != 0:
-        if _is_missing(result, _CONTAINER_MISSING_MARKERS):
-            return None
-        require_success(result, f"could not inspect container: {name}")
+    require_success(result, f"could not inspect container: {name}")
     return result.stdout.strip()
 
 
 def container_labels(ctx: TaskContext, podman_command: str, name: str, *, sudo: bool) -> dict[str, str]:
     """Return a container's labels, or an empty mapping when it does not exist."""
+    if not _container_exists(ctx, podman_command, name, sudo=sudo):
+        return {}
     result = ctx.probe(podman_command, "container", "inspect", "--format", "{{json .Config.Labels}}", name, sudo=sudo)
-    if result.returncode != 0:
-        if _is_missing(result, _CONTAINER_MISSING_MARKERS):
-            return {}
-        require_success(result, f"could not inspect container: {name}")
+    require_success(result, f"could not inspect container: {name}")
     text = result.stdout.strip()
     if not text or text == "null":
         return {}

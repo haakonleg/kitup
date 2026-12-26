@@ -169,6 +169,11 @@ When changing packaging or the zipapp builder:
 - Modules MUST honor `ctx.dry_run`: report what would change without mutating;
   check `ctx.dry_run` before every mutating `ctx.run()`. Use `ctx.probe(...)`
   for read-only queries and `ctx.run(...)` for mutations.
+- Probes whose stdout or stderr is matched against literal words or sentences
+  must run under `env=parsable_env(ctx)` from `kitup/_utils/locale.py`, or avoid
+  text parsing entirely (exit codes, machine-controlled formats). Output in
+  machine-controlled formats (``--queryformat``, ``--format``, JSON, porcelain)
+  is exempt.
 - Request privilege with `sudo=True` on `ctx.run` or the module helper. Never
   embed `sudo` in the command list.
 - Expensive per-run work belongs in `ctx.memo(key, loader)` or behind the

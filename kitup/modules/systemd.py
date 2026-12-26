@@ -2,6 +2,7 @@
 
 from typing import Final, Literal
 
+from .._utils.locale import parsable_env
 from .._utils.validation import require_bool, require_scope, require_state, require_text
 from ..context import TaskContext, current_context
 from ..errors import TaskFailed
@@ -91,12 +92,12 @@ def _command(ctx: TaskContext, scope: str) -> list[str]:
 
 
 def _is_enabled(ctx: TaskContext, base: list[str], unit: str) -> bool:
-    result = ctx.probe(*base, "is-enabled", unit, sudo=False)
+    result = ctx.probe(*base, "is-enabled", unit, sudo=False, env=parsable_env(ctx))
     return result.returncode == 0 and result.stdout.strip() in _ENABLED_STATES
 
 
 def _is_active(ctx: TaskContext, base: list[str], unit: str) -> bool:
-    result = ctx.probe(*base, "is-active", unit, sudo=False)
+    result = ctx.probe(*base, "is-active", unit, sudo=False, env=parsable_env(ctx))
     return result.returncode == 0 and result.stdout.strip() == "active"
 
 

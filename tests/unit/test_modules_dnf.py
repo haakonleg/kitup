@@ -7,6 +7,7 @@ from kitup.modules import dnf
 from kitup.registry import Bundle
 
 from .helpers import (
+    DEFAULT_PARSABLE_ENV,
     FakeCommandRunner,
     FakeSudo,
     argvs,
@@ -903,3 +904,44 @@ def test_config_rejects_directories_symlinks_and_non_utf8_files(tmp_path):
         dnf.config("best", "1", path=binary)
 
     assert target.read_text() == "[main]\nbest = False\n"
+
+
+def test_installed_query_pins_parsable_locale(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(0, "git\n")]
+    make_context(tmp_path, command=command)
+
+    dnf.packages(["git"])
+
+    assert command.calls[0][1]["env"] == DEFAULT_PARSABLE_ENV
+
+
+def test_group_list_probe_pins_parsable_locale(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(0, "")]
+    make_context(tmp_path, command=command)
+
+    dnf.packages(["@nonexistent-group"], state="absent")
+
+    assert command.calls[0][0] == ["dnf5", "group", "list", "--installed", "--hidden"]
+    assert command.calls[0][1]["env"] == DEFAULT_PARSABLE_ENV
+
+
+def test_mixed_missing_and_operational_error_raises(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [
+        response(1, "package foo is not installed\n", "rpm: error while reading package bar: rpmdb damaged\n")
+    ]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="could not query installed packages: rpm: error"):
+        dnf.packages(["foo", "bar"])
+
+
+def test_unmatched_diagnostic_raises_instead_of_masking(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(1, "Das Paket foo ist nicht installiert\n", "")]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="could not query installed packages"):
+        dnf.packages(["foo"])

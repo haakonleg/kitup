@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from .._utils import file_actions
 from .._utils import ini as ini_ops
 from .._utils.executables import require_command
+from .._utils.locale import parsable_env
 from .._utils.paths import expand_path
 from .._utils.validation import (
     State,
@@ -427,7 +428,7 @@ def _rpm_source_names(ctx: TaskContext, sources: list[str]) -> list[str]:
 
 def _dnf_probe(ctx: TaskContext, args: list[str], message: str) -> str:
     """Run a read-only dnf query and return its stdout."""
-    result = ctx.probe(_dnf_command(ctx), *args, sudo=False)
+    result = ctx.probe(_dnf_command(ctx), *args, sudo=False, env=parsable_env(ctx))
     require_success(result, message)
     return result.stdout
 
@@ -449,7 +450,7 @@ def _repository_path(ctx: TaskContext, filename: str) -> Path:
 
 
 def _reposdir(ctx: TaskContext) -> Path:
-    result = ctx.probe(_dnf_command(ctx), "--dump-main-config", sudo=False)
+    result = ctx.probe(_dnf_command(ctx), "--dump-main-config", sudo=False, env=parsable_env(ctx))
     if result.returncode == 0:
         for line in result.stdout.splitlines():
             key, separator, value = line.partition("=")
@@ -569,17 +570,30 @@ def _missing_packages(ctx: TaskContext, names: list[str]) -> list[str]:
 
 
 def _query_installed_packages(ctx: TaskContext, names: list[str]) -> set[str]:
-    """Return the subset of ``names`` that is installed, using one ``rpm`` call."""
+    """Return the subset of ``names`` that is installed, using one ``rpm`` call.
+
+    On a nonzero exit, stderr output other than missing-package diagnostics
+    raises.
+    """
     if not names:
         return set()
-    result = ctx.probe("rpm", "-q", "--queryformat", "%{NAME}\n", *names, sudo=False)
+    result = ctx.probe("rpm", "-q", "--queryformat", "%{NAME}\n", *names, sudo=False, env=parsable_env(ctx))
     missing: set[str] = set()
     for line in (*result.stdout.splitlines(), *result.stderr.splitlines()):
         match = _MISSING_PACKAGE.match(line.strip())
         if match:
             missing.add(match.group(1))
-    if result.returncode != 0 and not missing:
-        detail = result.stderr.strip() or result.stdout.strip()
-        message = f"could not query installed packages: {detail}" if detail else "could not query installed packages"
-        raise TaskFailed(message)
+    if result.returncode != 0:
+        unexpected = [
+            stripped
+            for line in result.stderr.splitlines()
+            if (stripped := line.strip()) and not _MISSING_PACKAGE.match(stripped)
+        ]
+        if unexpected or not missing:
+            # stderr detail is already captured in ``unexpected`` or ``missing``.
+            detail = "; ".join(unexpected) or result.stdout.strip()
+            message = (
+                f"could not query installed packages: {detail}" if detail else "could not query installed packages"
+            )
+            raise TaskFailed(message)
     return set(names) - missing

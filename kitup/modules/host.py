@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Final, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .._utils.locale import parsable_env
 from .._utils.validation import (
     has_control_characters,
     require_bool,
@@ -210,7 +211,7 @@ def _timedatectl_property(ctx: TaskContext, property: str) -> str:
 
 
 def _localectl_status(ctx: TaskContext) -> dict[str, str]:
-    result = ctx.probe("localectl", "status", sudo=False, env={"LC_ALL": "C"})
+    result = ctx.probe("localectl", "status", sudo=False, env=parsable_env(ctx))
     require_success(result, "localectl status failed")
 
     status: dict[str, str] = {}

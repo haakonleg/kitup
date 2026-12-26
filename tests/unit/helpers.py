@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from io import StringIO
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from kitup.commands import CommandRunner, raise_for_status
 from kitup.context import TaskContext, set_current_context
@@ -23,8 +23,24 @@ def call_data(result: CallResult) -> dict[str, Any]:
     return {key: value for key, value in result.items() if key not in {"action", "changed", "summary"}}
 
 
+def completed(
+    argv: list[str], returncode: int = 0, stdout: str = "", stderr: str = ""
+) -> subprocess.CompletedProcess[str]:
+    """Build a scripted command result for FakeCommandRunner."""
+    return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
+
+
+# Matches FakeCommandRunner's default locale_available, which selects "C.utf8".
+DEFAULT_PARSABLE_ENV: Final = {"LC_ALL": "C.utf8", "LC_MESSAGES": "C.utf8", "LANGUAGE": "C.utf8", "LANG": "C.utf8"}
+
+
 class FakeCommandRunner:
-    """Records commands and returns a scripted result."""
+    """Records commands and returns a scripted result.
+
+    ``["locale", "-a"]`` is auto-answered from ``locale_available`` instead of
+    ``responses`` and counted in ``locale_probes``; set it to ``None`` to
+    script the probe explicitly.
+    """
 
     def __init__(self, *, returncode: int = 0, stdout: str = "", stderr: str = "") -> None:
         self.calls: list[tuple[list[str], dict[str, Any]]] = []
@@ -32,26 +48,26 @@ class FakeCommandRunner:
         self.stdout = stdout
         self.stderr = stderr
         self.responses: list[Callable[[list[str]], int | subprocess.CompletedProcess[str]]] = []
+        self.locale_available: list[str] | None = ["C", "C.utf8", "POSIX"]
+        self.locale_returncode: int = 0
+        self.locale_probes: int = 0
 
     def run(self, *argv: str, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         command = list(argv)
-        self.calls.append((command, kwargs))
-        response = self.responses.pop(0)(command) if self.responses else self.returncode
-        result = (
-            response
-            if isinstance(response, subprocess.CompletedProcess)
-            else subprocess.CompletedProcess(command, response, self.stdout, self.stderr)
-        )
+        if command == ["locale", "-a"] and self.locale_available is not None:
+            self.locale_probes += 1
+            result = completed(command, self.locale_returncode, "".join(f"{name}\n" for name in self.locale_available))
+        else:
+            self.calls.append((command, kwargs))
+            response = self.responses.pop(0)(command) if self.responses else self.returncode
+            result = (
+                response
+                if isinstance(response, subprocess.CompletedProcess)
+                else subprocess.CompletedProcess(command, response, self.stdout, self.stderr)
+            )
         if kwargs.get("check", True):
             raise_for_status(result)
         return result
-
-
-def completed(
-    argv: list[str], returncode: int = 0, stdout: str = "", stderr: str = ""
-) -> subprocess.CompletedProcess[str]:
-    """Build a scripted command result for FakeCommandRunner."""
-    return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
 
 
 def response(

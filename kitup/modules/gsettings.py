@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .._utils import gvariant
+from .._utils.locale import parsable_env
 from .._utils.validation import State, require_state, require_text
 from ..context import TaskContext, current_context
 from ..errors import TaskFailed
@@ -59,8 +60,8 @@ def get(schema: str, key: str) -> Any | None:
     """Read a key as a parsed Python value, or ``None`` when it does not exist."""
     ctx = current_context()
     _require_key_args(ctx, schema, key)
-    # Force English diagnostics so an absent schema or key is recognizable.
-    result = ctx.probe("gsettings", "get", schema, key, sudo=False, env={"LC_ALL": "C"})
+    # An absent schema or key is recognized by its English diagnostic.
+    result = ctx.probe("gsettings", "get", schema, key, sudo=False, env=parsable_env(ctx))
     if result.returncode == 0:
         return gvariant.parse_value(result.stdout.strip(), label="gsettings")
     detail = gvariant.detail(result)

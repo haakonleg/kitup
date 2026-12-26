@@ -5,7 +5,7 @@ import pytest
 from kitup.errors import TaskFailed
 from kitup.modules import host
 
-from .helpers import FakeCommandRunner, argvs, call_data, make_context, response
+from .helpers import DEFAULT_PARSABLE_ENV, FakeCommandRunner, argvs, call_data, make_context, response
 
 
 def status(*lines: str):
@@ -361,7 +361,7 @@ def test_locale_matching_redundant_and_kernel_values_are_noops(tmp_path):
 
     assert argvs(command) == [["localectl", "status"]]
     assert command.calls[0][1]["sudo"] is False
-    assert command.calls[0][1]["env"] == {"LC_ALL": "C"}
+    assert command.calls[0][1]["env"] == DEFAULT_PARSABLE_ENV
     assert ctx.changes == []
 
     command = FakeCommandRunner()

@@ -3,7 +3,7 @@ import pytest
 from kitup.errors import TaskFailed
 from kitup.modules import gsettings
 
-from .helpers import FakeCommandRunner, FakeSudo, argvs, call_data, make_context, response
+from .helpers import DEFAULT_PARSABLE_ENV, FakeCommandRunner, FakeSudo, argvs, call_data, make_context, response
 from .test_utils_gvariant import VALUE_CASES
 
 
@@ -85,7 +85,7 @@ def test_get_returns_the_parsed_value(tmp_path):
 
     assert ctx.changes == []
     assert argvs(command) == [["gsettings", "get", "org.example", "list"]]
-    assert command.calls[0][1]["env"] == {"LC_ALL": "C"}
+    assert command.calls[0][1]["env"] == DEFAULT_PARSABLE_ENV
     assert command.calls[0][1]["sudo"] is False
 
 
@@ -104,7 +104,7 @@ def test_get_returns_none_for_a_missing_schema_or_key(tmp_path, stderr):
     assert gsettings.get("org.example", "missing") is None
 
     assert ctx.changes == []
-    assert command.calls[0][1]["env"] == {"LC_ALL": "C"}
+    assert command.calls[0][1]["env"] == DEFAULT_PARSABLE_ENV
     assert command.calls[0][1]["sudo"] is False
 
 

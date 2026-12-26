@@ -3,7 +3,7 @@ import pytest
 from kitup.errors import TaskFailed
 from kitup.modules import systemd
 
-from .helpers import FakeCommandRunner, FakeSudo, argvs, call_data, make_context, response
+from .helpers import DEFAULT_PARSABLE_ENV, FakeCommandRunner, FakeSudo, argvs, call_data, make_context, response
 
 
 def test_unit_noop_enable_start_and_idempotency(tmp_path):
@@ -143,3 +143,15 @@ def test_daemon_reload_dry_run_and_real_change(tmp_path):
     assert len(ctx.changes) == 1
     assert ctx.changes[0].action == "systemd.daemon_reload"
     assert call_data(ctx.changes[0]) == {"scope": "system"}
+
+
+def test_state_probes_pin_parsable_locale(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(0, "enabled\n"), response(0, "active\n")]
+    make_context(tmp_path, command=command)
+
+    systemd.unit("sshd.service", enabled=True, state="started")
+
+    assert len(command.calls) == 2
+    for _, kwargs in command.calls:
+        assert kwargs["env"] == DEFAULT_PARSABLE_ENV
