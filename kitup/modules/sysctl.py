@@ -32,6 +32,10 @@ def key(
     entry with the desired value is left untouched. ``state="absent"``
     requires ``file`` and only edits the file. Boolean values are written as
     ``1`` or ``0``.
+
+    The runtime value is set before the file is written, so a rejected
+    ``sysctl -w`` leaves the file untouched. The runtime value is read back
+    after setting to confirm it converged.
     """
     ctx = current_context()
     require_state(state, "sysctl")
@@ -50,8 +54,10 @@ def key(
     desired = _format_value(value)
 
     current = _read_runtime(ctx, key_name)
-    file_call = _write_entry(ctx, target, key_name, desired) if target is not None else None
     runtime_changed = _normalize_ws(current) != _normalize_ws(desired)
+    if runtime_changed and not ctx.dry_run:
+        _set_runtime(ctx, key_name, desired)
+    file_call = _write_entry(ctx, target, key_name, desired) if target is not None else None
     summaries: list[str] = []
     if file_call is not None and file_call.changed:
         summaries.append(file_call.summary)
@@ -70,8 +76,6 @@ def key(
         summary="; ".join(summaries) if summaries else f"ensure {key_name}={desired}",
         **data,
     )
-    if runtime_changed and not ctx.dry_run:
-        ctx.run("sysctl", "-w", f"{key_name}={desired}", sudo=True)
     return ctx.changed(result)
 
 
@@ -110,6 +114,14 @@ def _read_runtime(ctx: TaskContext, name: str) -> str:
         detail = result.stderr.strip() or result.stdout.strip() or "key unavailable"
         raise TaskFailed(f"sysctl {name}: {detail}")
     return result.stdout.strip()
+
+
+def _set_runtime(ctx: TaskContext, name: str, desired: str) -> None:
+    """Set a runtime sysctl value and verify it converged."""
+    ctx.run("sysctl", "-w", f"{name}={desired}", sudo=True)
+    verified = _read_runtime(ctx, name)
+    if _normalize_ws(verified) != _normalize_ws(desired):
+        raise TaskFailed(f"sysctl {name}: runtime value is {verified!r} after set, expected {desired!r}")
 
 
 def _normalize_ws(value: str) -> str:

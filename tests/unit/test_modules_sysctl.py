@@ -115,7 +115,7 @@ def test_duplicate_and_mismatched_entries_are_rewritten(tmp_path):
 
 def test_runtime_only_when_file_is_none(tmp_path):
     command = FakeCommandRunner()
-    command.responses = [response(0, "60\n"), response(0)]
+    command.responses = [response(0, "60\n"), response(0), response(0, "10\n")]
     ctx = make_sysctl_context(tmp_path, command=command)
 
     sysctl.key("vm.swappiness", 10)
@@ -123,6 +123,7 @@ def test_runtime_only_when_file_is_none(tmp_path):
     assert argvs(command) == [
         ["sysctl", "-n", "vm.swappiness"],
         ["sysctl", "-w", "vm.swappiness=10"],
+        ["sysctl", "-n", "vm.swappiness"],
     ]
     assert command.calls[1][1]["sudo"] is True
     assert call_data(ctx.changes[0]) == {
@@ -140,7 +141,7 @@ def test_file_is_updated_created_and_runtime_set(tmp_path):
     conf = tmp_path / "99-kitup.conf"
     conf.write_text("# comment\nvm.swappiness = 60\n")
     command = FakeCommandRunner()
-    command.responses = [response(0, "60\n"), response(0)]
+    command.responses = [response(0, "60\n"), response(0), response(0, "10\n")]
     ctx = make_sysctl_context(tmp_path, command=command)
 
     sysctl.key("vm.swappiness", 10, file=conf)
@@ -149,6 +150,7 @@ def test_file_is_updated_created_and_runtime_set(tmp_path):
     assert argvs(command) == [
         ["sysctl", "-n", "vm.swappiness"],
         ["sysctl", "-w", "vm.swappiness=10"],
+        ["sysctl", "-n", "vm.swappiness"],
     ]
     assert len(ctx.changes) == 1
     assert call_data(ctx.changes[0]) == {
@@ -162,7 +164,7 @@ def test_file_is_updated_created_and_runtime_set(tmp_path):
     # a missing file is created with the default mode
     conf = tmp_path / "created.conf"
     command = FakeCommandRunner()
-    command.responses = [response(0, "60\n"), response(0)]
+    command.responses = [response(0, "60\n"), response(0), response(0, "10\n")]
     make_sysctl_context(tmp_path, command=command)
 
     sysctl.key("vm.swappiness", 10, file=conf)
@@ -247,23 +249,30 @@ def test_dry_run_reports_without_mutating(tmp_path):
 
 def test_bool_int_and_slash_normalization(tmp_path):
     command = FakeCommandRunner()
-    command.responses = [response(0, "0\n"), response(0), response(0, "0\n"), response(0)]
+    command.responses = [
+        response(0, "0\n"),
+        response(0),
+        response(0, "1\n"),
+        response(0, "0\n"),
+        response(0),
+        response(0, "3\n"),
+    ]
     make_sysctl_context(tmp_path, command=command)
 
     sysctl.key("net.ipv4.ip_forward", value=True)
     sysctl.key("kernel.panic", 3)
     assert command.calls[1][0] == ["sysctl", "-w", "net.ipv4.ip_forward=1"]
-    assert command.calls[3][0] == ["sysctl", "-w", "kernel.panic=3"]
+    assert command.calls[4][0] == ["sysctl", "-w", "kernel.panic=3"]
 
     conf = tmp_path / "99-kitup.conf"
-    command.responses = [response(0, "0\n"), response(0)]
+    command.responses = [response(0, "0\n"), response(0), response(0, "1\n")]
     make_sysctl_context(tmp_path, command=command)
     sysctl.key("net.ipv4.ip_forward", value=True, file=conf)
     assert conf.read_text() == "net.ipv4.ip_forward = 1\n"
 
     # slashes in a key name are normalized to dots
     command = FakeCommandRunner()
-    command.responses = [response(0, "0\n"), response(0)]
+    command.responses = [response(0, "0\n"), response(0), response(0, "1\n")]
     make_sysctl_context(tmp_path, command=command)
 
     sysctl.key("net/ipv4/ip_forward", 1)
@@ -307,3 +316,48 @@ def test_invalid_arguments_are_rejected(tmp_path):
         sysctl.key("vm.swappiness", ["10"])
     with pytest.raises(TaskFailed, match="must be an absolute path"):
         sysctl.key("vm.swappiness", 10, file="relative.conf")
+
+
+def test_runtime_write_failure_leaves_file_untouched(tmp_path):
+    # C10 regression: a failed sysctl -w must not leave the file modified.
+    # The runtime is set before the file is written, so a rejected write
+    # means the file on disk is never touched.
+    conf = tmp_path / "99-kitup.conf"
+    conf.write_text("vm.swappiness = 60\n")
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "60\n"),  # initial probe: current runtime is 60
+        response(1, "", "sysctl: permission denied"),  # sysctl -w fails
+    ]
+    ctx = make_sysctl_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="command failed with exit code 1"):
+        sysctl.key("vm.swappiness", 10, file=conf)
+
+    assert conf.read_text() == "vm.swappiness = 60\n"
+    assert ctx.changes == []
+    # Only the probe and the failed -w ran; no read-back, no file mutation.
+    assert argvs(command) == [
+        ["sysctl", "-n", "vm.swappiness"],
+        ["sysctl", "-w", "vm.swappiness=10"],
+    ]
+
+
+def test_runtime_readback_mismatch_raises(tmp_path):
+    # After sysctl -w succeeds, the runtime value is read back. If it did
+    # not converge (e.g. the kernel clamped or ignored the value), fail.
+    conf = tmp_path / "99-kitup.conf"
+    conf.write_text("vm.swappiness = 60\n")
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "60\n"),  # initial probe
+        response(0),  # sysctl -w succeeds
+        response(0, "60\n"),  # read-back: value did not change
+    ]
+    ctx = make_sysctl_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="runtime value is '60' after set, expected '10'"):
+        sysctl.key("vm.swappiness", 10, file=conf)
+
+    assert conf.read_text() == "vm.swappiness = 60\n"
+    assert ctx.changes == []
