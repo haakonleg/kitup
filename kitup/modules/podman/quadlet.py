@@ -5,7 +5,13 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..._utils import file_actions
-from ..._utils.validation import normalize_mode, require_non_negative_int, require_scope, require_text
+from ..._utils.validation import (
+    normalize_mode,
+    require_non_negative_int,
+    require_scope,
+    require_single_line,
+    require_text,
+)
 from ...context import current_context
 from ...errors import TaskFailed
 from ...results import CallResult
@@ -44,6 +50,7 @@ def quadlet(
     require_scope(scope, "podman", is_root=ctx.sudo.is_root)
     require_object_name(name, "container name")
     require_text(image, "container image")
+    require_single_line(image, "container image")
     mode = normalize_mode(mode)
     if stop_timeout is not None:
         require_non_negative_int(stop_timeout, "container stop_timeout")
@@ -62,7 +69,7 @@ def quadlet(
     path = destination / f"{name}.container"
 
     exec_line = _quadlet_exec(command)
-    option_lines = [f"PodmanArgs={shlex.quote(token)}" for token in option_args(options)]
+    option_lines = _quadlet_option_lines(options)
     extra_lines = _quadlet_extra_options(extra_options)
     content = _quadlet_document(
         name,
@@ -93,9 +100,19 @@ def _quadlet_exec(command: str | Sequence[str] | None) -> str | None:
     parts = command_parts(command, label="quadlet command", split_string=False)
     if parts is None:
         return None
+    for part in parts:
+        require_single_line(part, "quadlet command")
     if isinstance(command, str):
         return parts[0]
     return shlex.join(parts)
+
+
+def _quadlet_option_lines(options: Mapping[str, PodmanOption] | None) -> list[str]:
+    lines: list[str] = []
+    for token in option_args(options):
+        require_single_line(token, "quadlet option")
+        lines.append(f"PodmanArgs={shlex.quote(token)}")
+    return lines
 
 
 def _quadlet_extra_options(extra_options: Mapping[str, str | Sequence[str]] | None) -> list[str]:
@@ -119,8 +136,7 @@ def _quadlet_extra_options(extra_options: Mapping[str, str | Sequence[str]] | No
         for item in values:
             if not isinstance(item, str):
                 raise TaskFailed(f"quadlet option {key} must contain strings")
-            if "\n" in item or "\r" in item:
-                raise TaskFailed(f"quadlet option {key} must not contain newlines")
+            require_single_line(item, f"quadlet option {key}")
             lines.append(f"{key}={item}")
     return lines
 

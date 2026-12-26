@@ -1413,6 +1413,19 @@ def test_invalid_arguments_are_rejected(tmp_path):
     with pytest.raises(TaskFailed, match="must contain strings"):
         podman.quadlet(CONTAINER, image=IMAGE, dest=tmp_path, extra_options={"Volume": [1]})
 
+    # S4 regression: reject line breaks in all quadlet values to prevent
+    # systemd unit-file directive injection.
+    with pytest.raises(TaskFailed, match="container image must not contain line breaks"):
+        podman.quadlet(CONTAINER, image="foo\nExecStart=/bin/sh", dest=tmp_path)
+    with pytest.raises(TaskFailed, match="quadlet command must not contain line breaks"):
+        podman.quadlet(CONTAINER, image=IMAGE, dest=tmp_path, command="/init\nExecStartPost=/bin/sh")
+    with pytest.raises(TaskFailed, match="quadlet command must not contain line breaks"):
+        podman.quadlet(CONTAINER, image=IMAGE, dest=tmp_path, command=["/init", "arg\nInjected=1"])
+    with pytest.raises(TaskFailed, match="quadlet option must not contain line breaks"):
+        podman.quadlet(CONTAINER, image=IMAGE, dest=tmp_path, options={"env": "FOO=bar\nInjected=1"})
+    with pytest.raises(TaskFailed, match="quadlet option Volume must not contain line breaks"):
+        podman.quadlet(CONTAINER, image=IMAGE, dest=tmp_path, extra_options={"Volume": "/data\nInjected=1"})
+
     with pytest.raises(TaskFailed, match="image sudo must be a boolean"):
         podman.image(IMAGE, sudo="yes")
     with pytest.raises(TaskFailed, match="timeout must be a positive number"):
