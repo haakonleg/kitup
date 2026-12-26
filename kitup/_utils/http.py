@@ -5,12 +5,79 @@ import io
 import ssl
 from collections.abc import Callable, Mapping
 from functools import cache
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Final, override
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPSHandler, Request, build_opener
+from urllib.parse import SplitResult, urlsplit
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 from ..errors import TaskFailed
 from .file_primitives import CHUNK_SIZE
+
+_SENSITIVE_HEADERS: Final = frozenset({"authorization", "cookie", "proxy-authorization"})
+_HTTP_SCHEMES: Final = frozenset({"http", "https"})
+_DEFAULT_PORTS: Final = {"http": 80, "https": 443}
+
+
+class _SafeRedirectHandler(HTTPRedirectHandler):
+    """Strip credentials on cross-origin redirects and reject non-HTTP(S) schemes.
+
+    Follows typical HTTP client standards: sensitive headers are removed when
+    the redirect target's origin differs from the request's. Custom headers
+    are not treated as sensitive.
+    """
+
+    @override
+    def redirect_request(
+        self,
+        req: Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> Request | None:
+        """Validate the redirect target and strip sensitive headers cross-origin."""
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is None:
+            return None
+
+        old_parts = urlsplit(req.full_url)
+        new_parts = urlsplit(redirected.full_url)
+
+        if new_parts.scheme.lower() not in _HTTP_SCHEMES:
+            raise HTTPError(
+                req.full_url,
+                code,
+                f"refusing redirect to non-HTTP(S) scheme: {new_parts.scheme or '<missing>'}",
+                headers,
+                fp,
+            )
+
+        if _origin_changed(old_parts, new_parts):
+            for name in list(redirected.headers):
+                if name.lower() in _SENSITIVE_HEADERS:
+                    del redirected.headers[name]
+
+        return redirected
+
+
+def _origin_changed(old: SplitResult, new: SplitResult) -> bool:
+    """Return whether the redirect target's origin differs from the request's.
+
+    An HTTP→HTTPS upgrade on the same host with standard ports is not
+    considered an origin change.
+    """
+    if old.hostname != new.hostname:
+        return True
+    old_scheme = old.scheme.lower()
+    new_scheme = new.scheme.lower()
+    old_port = old.port or _DEFAULT_PORTS.get(old_scheme)
+    new_port = new.port or _DEFAULT_PORTS.get(new_scheme)
+    if old_scheme == new_scheme:
+        return old_port != new_port
+    if old_scheme == "http" and new_scheme == "https":
+        return (old_port, new_port) != (80, 443)
+    return True
 
 
 def open_url(
@@ -22,7 +89,10 @@ def open_url(
     responses such as GitHub rate limits.
     """
     # Keep the opener's default User-Agent header (Python-urllib/<version>).
-    opener = build_opener(HTTPSHandler(context=_ssl_context(validate_certs=validate_certs)))
+    opener = build_opener(
+        HTTPSHandler(context=_ssl_context(validate_certs=validate_certs)),
+        _SafeRedirectHandler(),
+    )
     request = Request(url, headers=dict(headers), method="GET")
     try:
         return opener.open(request, timeout=timeout)
