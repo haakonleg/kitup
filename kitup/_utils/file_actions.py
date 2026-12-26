@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Final, cast
 
 from .._privileged.protocol import Request
 from ..context import TaskContext
@@ -31,6 +31,8 @@ from .file_primitives import (
     stat_path,
     write_path,
 )
+
+_UTF8_BOM: Final = b"\xef\xbb\xbf"
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,7 +106,10 @@ class FileSnapshot:
     content: bytes | None = None
 
     def text(self, path: Path) -> str:
-        """Return the content as UTF-8 text, validating that it is a regular file."""
+        """Return the content as UTF-8 text, validating that it is a regular file.
+
+        A leading UTF-8 BOM is stripped; :func:`apply_text` re-attaches it on write.
+        """
         require_path_kind(path, self.info, policy=PathPolicy.FILE)
         try:
             return (self.content or b"").decode("utf-8-sig")
@@ -498,17 +503,24 @@ def apply_text(
     """Write text idempotently, preserving the metadata of an existing file.
 
     ``snapshot`` is the stat and content the caller already read for ``path``.
-    Identical text returns a ``changed=False`` call without touching the file;
-    otherwise the write goes through :func:`apply_bytes`, which handles
-    ``--dry-run``, diffs, and privileged writes. New files get mode ``0o644``.
+    Identical text in an existing file returns ``changed=False``; a missing
+    path is always written, even when empty, and an existing UTF-8 BOM is
+    preserved. Writes go through :func:`apply_bytes` (``--dry-run``, diffs,
+    privileged writes); new files get mode ``0o644``. The text read also
+    validates the path kind (``PathPolicy.FILE``), rejecting symlinks and
+    directories that :func:`apply_bytes` would replace.
     """
     old_text = snapshot.text(path)
-    if new_text == old_text:
+    if snapshot.info is not None and new_text == old_text:
         return CallResult(changed=False, summary=unchanged_summary or summary, **data)
     try:
         payload = new_text.encode()
     except UnicodeEncodeError as exc:
         raise TaskFailed(f"not UTF-8 encodable: {path}") from exc
+    had_bom = snapshot.content is not None and snapshot.content.startswith(_UTF8_BOM)
+    if had_bom and not payload.startswith(_UTF8_BOM):
+        # Re-attach the BOM unless the new text already starts with one.
+        payload = _UTF8_BOM + payload
     return apply_bytes(
         ctx,
         path,

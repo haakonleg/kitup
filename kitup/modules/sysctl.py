@@ -163,6 +163,9 @@ def _entry_value(line: str) -> str:
 def _remove_entry(ctx: TaskContext, target: Path, name: str) -> CallResult:
     pattern = ini.option_re(name)
     snapshot = file_actions.read_snapshot(ctx, target, sudo=True)
+    if snapshot.info is None:
+        # Ensure-absent must not create a missing file.
+        return CallResult(changed=False, summary=f"ensure {name} is absent from {target}", path=str(target), key=name)
     text = snapshot.text(target)
     new_text = "".join(line for line in text.splitlines(keepends=True) if pattern.match(line) is None)
     return file_actions.apply_text(

@@ -44,9 +44,12 @@ def line(
         summary = f"{'replace' if index is not None else 'append'} line in {target}"
         unchanged_summary = f"ensure line in {target}"
     else:
-        new_lines = [existing for existing in lines if not _line_matches(existing, line, pattern)]
         summary = f"remove line from {target}"
         unchanged_summary = f"ensure line is absent from {target}"
+        if snapshot.info is None:
+            # Ensure-absent must not create a missing file.
+            return ctx.changed(changed=False, summary=unchanged_summary, path=str(target))
+        new_lines = [existing for existing in lines if not _line_matches(existing, line, pattern)]
 
     new_text = "".join(new_lines)
     return ctx.changed(

@@ -442,6 +442,18 @@ def test_line_add_replace_and_remove(tmp_path):
     assert ctx.calls[-1].summary == f"ensure line in {path}"
 
 
+def test_line_absent_on_a_missing_file_is_a_noop_and_creates_nothing(tmp_path):
+    missing = tmp_path / "missing.conf"
+    ctx = context(tmp_path)
+
+    result = files.line(missing, "x", state="absent")
+
+    assert result.changed is False
+    assert not missing.exists()
+    assert ctx.changes == []
+    assert ctx.calls[0].summary == f"ensure line is absent from {missing}"
+
+
 def test_line_rejects_invalid_match_regex(tmp_path):
     path = tmp_path / "lines"
     path.write_text("one\n")
@@ -1513,27 +1525,27 @@ def test_ini_handles_a_utf8_bom_on_noop_write_and_section_removal(tmp_path):
     assert result.changed is False
     assert path.read_bytes() == b"\xef\xbb\xbf[s]\na = 1\nb = 2\n"
 
-    # the first real write parses the bom-prefixed header normally and drops the BOM
+    # a real write preserves the BOM
     result = files.ini(path, section="s", option="a", value="9")
     assert result.changed is True
-    assert path.read_bytes() == b"[s]\na = 9\nb = 2\n"
+    assert path.read_bytes() == b"\xef\xbb\xbf[s]\na = 9\nb = 2\n"
 
     # idempotent afterwards
     result = files.ini(path, section="s", option="a", value="9")
     assert result.changed is False
-    assert path.read_bytes() == b"[s]\na = 9\nb = 2\n"
+    assert path.read_bytes() == b"\xef\xbb\xbf[s]\na = 9\nb = 2\n"
 
     # a missing section is appended after the existing one
     files.ini(path, section="t", option="c", value="3")
-    assert path.read_bytes() == b"[s]\na = 9\nb = 2\n[t]\nc = 3\n"
+    assert path.read_bytes() == b"\xef\xbb\xbf[s]\na = 9\nb = 2\n[t]\nc = 3\n"
 
-    # removing a BOM-prefixed section strips the BOM too
+    # section removal keeps the BOM
     path.write_bytes(b"\xef\xbb\xbf[s]\na = 1\n[t]\nb = 2\n")
     context(tmp_path)
 
     result = files.ini(path, section="s", state="absent")
     assert result.changed is True
-    assert path.read_bytes() == b"[t]\nb = 2\n"
+    assert path.read_bytes() == b"\xef\xbb\xbf[t]\nb = 2\n"
 
     result = files.ini(path, section="s", state="absent")
     assert result.changed is False

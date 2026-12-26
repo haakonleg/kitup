@@ -1,12 +1,20 @@
 import os
 import stat
+from pathlib import Path
 
 import pytest
 
 from kitup._utils import file_actions
+from kitup.context import TaskContext
 from kitup.errors import TaskFailed
+from kitup.results import CallResult
 
 from .helpers import make_context
+
+
+def _apply_text(ctx: TaskContext, path: Path, text: str) -> CallResult:
+    snapshot = file_actions.read_snapshot(ctx, path, sudo=False)
+    return file_actions.apply_text(ctx, path, text, snapshot=snapshot, summary="write", data={}, sudo=False)
 
 
 def test_require_path_kind_applies_each_policy(tmp_path):
@@ -93,3 +101,62 @@ def test_reconcile_metadata_changed_applies_modes_and_reports_dry_run(tmp_path):
     dry_run = make_context(tmp_path, dry_run=True)
     assert file_actions.reconcile_metadata_changed(dry_run, path, file_actions.stat_local(path), mode=0o640, sudo=False)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_apply_text_creates_a_missing_file_even_for_empty_text(tmp_path):
+    path = tmp_path / "empty.conf"
+    ctx = make_context(tmp_path)
+
+    assert _apply_text(ctx, path, "").changed is True
+    assert path.read_bytes() == b""
+
+    # re-run converges
+    assert _apply_text(ctx, path, "").changed is False
+
+
+def test_apply_text_empty_file_dry_run_reports_without_creating(tmp_path):
+    path = tmp_path / "empty.conf"
+    ctx = make_context(tmp_path, dry_run=True)
+
+    assert _apply_text(ctx, path, "").changed is True
+    assert not path.exists()
+
+
+def test_apply_text_preserves_an_existing_bom(tmp_path):
+    path = tmp_path / "bom.conf"
+    path.write_bytes(b"\xef\xbb\xbfhello\n")
+    ctx = make_context(tmp_path)
+
+    assert _apply_text(ctx, path, "hello\nworld\n").changed is True
+    assert path.read_bytes() == b"\xef\xbb\xbfhello\nworld\n"
+
+    # re-run converges
+    assert _apply_text(ctx, path, "hello\nworld\n").changed is False
+    assert path.read_bytes() == b"\xef\xbb\xbfhello\nworld\n"
+
+
+def test_apply_text_does_not_add_a_bom_to_plain_files(tmp_path):
+    path = tmp_path / "plain.conf"
+    path.write_text("hello\n")
+    ctx = make_context(tmp_path)
+
+    assert _apply_text(ctx, path, "hello\nworld\n").changed is True
+    assert path.read_bytes() == b"hello\nworld\n"
+
+
+def test_apply_text_does_not_double_a_bom_the_new_text_carries(tmp_path):
+    path = tmp_path / "bom.conf"
+    path.write_bytes(b"\xef\xbb\xbfhello\n")
+    ctx = make_context(tmp_path)
+
+    assert _apply_text(ctx, path, "\ufeffhello\nworld\n").changed is True
+    assert path.read_bytes() == b"\xef\xbb\xbfhello\nworld\n"
+
+
+def test_apply_text_bom_edit_dry_run_reports_without_writing(tmp_path):
+    path = tmp_path / "bom.conf"
+    path.write_bytes(b"\xef\xbb\xbfhello\n")
+    ctx = make_context(tmp_path, dry_run=True)
+
+    assert _apply_text(ctx, path, "hello\nworld\n").changed is True
+    assert path.read_bytes() == b"\xef\xbb\xbfhello\n"

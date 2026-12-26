@@ -218,13 +218,19 @@ def test_utf8_bom_handling(tmp_path):
     assert conf.read_bytes() == b"\xef\xbb\xbfvm.swappiness = 10\n"
     assert ctx.changes == []
 
-    # the first real write drops the BOM
+    # a real write preserves the BOM
     conf.write_bytes(b"\xef\xbb\xbf# comment\nvm.swappiness = 60\n")
     command.responses = [response(0, "10\n")]  # runtime already matches
     ctx = make_sysctl_context(tmp_path, command=command)
     sysctl.key("vm.swappiness", 10, file=conf)
-    assert conf.read_bytes() == b"# comment\nvm.swappiness = 10\n"
+    assert conf.read_bytes() == b"\xef\xbb\xbf# comment\nvm.swappiness = 10\n"
     assert len(ctx.changes) == 1
+
+    command.responses = [response(0, "10\n")]
+    ctx = make_sysctl_context(tmp_path, command=command)
+    sysctl.key("vm.swappiness", 10, file=conf)
+    assert conf.read_bytes() == b"\xef\xbb\xbf# comment\nvm.swappiness = 10\n"
+    assert ctx.changes == []
 
 
 def test_dry_run_reports_without_mutating(tmp_path):
