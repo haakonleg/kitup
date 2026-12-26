@@ -359,6 +359,101 @@ def test_archive_rejects_unsafe_paths(tmp_path, name):
     assert not (tmp_path.parent / "evil").exists()
 
 
+@pytest.mark.parametrize(
+    ("name", "link", "message"),
+    [
+        ("app/link", "/etc/passwd", "absolute symlink target"),
+        ("app/link", "../../etc/passwd", "escapes the destination"),
+        ("app/link", "a/../../../etc/passwd", "escapes the destination"),
+        ("link", "..", "escapes the destination"),
+    ],
+)
+def test_archive_rejects_escaping_symlink_targets(tmp_path, name, link, message):
+    archive = tmp_path / "unsafe-link.tar"
+    with tarfile.open(archive, "w") as tar:
+        _tar_entry(tar, name, kind="symlink", link=link)
+    dest = tmp_path / "dest"
+
+    with pytest.raises(TaskFailed, match=message):
+        make_context(tmp_path)
+        decompress.archive(archive, dest)
+
+    assert not dest.exists()
+
+
+@pytest.mark.parametrize(
+    ("link", "message"),
+    [
+        ("/etc/passwd", "absolute symlink target"),
+        ("../../../etc/passwd", "escapes the destination"),
+    ],
+)
+def test_zip_archive_rejects_escaping_symlink_targets(tmp_path, link, message):
+    archive = tmp_path / "unsafe-link.zip"
+    with zipfile.ZipFile(archive, "w") as zip_file:
+        _zip_entry(zip_file, "app/link", kind="symlink", link=link)
+    dest = tmp_path / "dest"
+
+    with pytest.raises(TaskFailed, match=message):
+        make_context(tmp_path)
+        decompress.archive(archive, dest)
+
+    assert not dest.exists()
+
+
+def test_archive_rejects_escaping_symlink_targets_in_dry_run(tmp_path):
+    archive = tmp_path / "unsafe-link.tar"
+    with tarfile.open(archive, "w") as tar:
+        _tar_entry(tar, "app/link", kind="symlink", link="/etc/passwd")
+    dest = tmp_path / "dest"
+
+    with pytest.raises(TaskFailed, match="absolute symlink target"):
+        make_context(tmp_path, dry_run=True)
+        decompress.archive(archive, dest)
+
+    assert not dest.exists()
+
+
+def test_archive_allows_symlink_targets_that_stay_inside_dest(tmp_path):
+    archive = tmp_path / "inside.tar"
+    with tarfile.open(archive, "w") as tar:
+        _tar_entry(tar, "app/bin/run", kind="symlink", link="../lib/run")
+        _tar_entry(tar, "app/lib/run", b"#!/bin/sh\n")
+    dest = tmp_path / "dest"
+    make_context(tmp_path)
+
+    decompress.archive(archive, dest)
+
+    assert os.readlink(dest / "app/bin/run") == "../lib/run"
+    assert (dest / "app/lib/run").read_bytes() == b"#!/bin/sh\n"
+
+
+def test_archive_validates_symlink_targets_against_stripped_names(tmp_path):
+    archive = tmp_path / "strip.tar"
+    with tarfile.open(archive, "w") as tar:
+        _tar_entry(tar, "app/link", kind="symlink", link="../outside")
+    make_context(tmp_path)
+
+    # Without stripping, app/link -> ../outside resolves to dest/outside.
+    decompress.archive(archive, tmp_path / "dest")
+    assert os.readlink(tmp_path / "dest/app/link") == "../outside"
+
+    # Stripping moves the link to the destination root, where ../outside escapes.
+    with pytest.raises(TaskFailed, match="escapes the destination"):
+        decompress.archive(archive, tmp_path / "stripped", strip_components=1)
+
+
+def test_archive_validates_symlink_targets_before_filtering(tmp_path):
+    archive = tmp_path / "filtered.tar"
+    with tarfile.open(archive, "w") as tar:
+        _tar_entry(tar, "app/evil", kind="symlink", link="/etc/passwd")
+        _tar_entry(tar, "app/ok", b"ok\n")
+
+    with pytest.raises(TaskFailed, match="absolute symlink target"):
+        make_context(tmp_path)
+        decompress.archive(archive, tmp_path / "dest", exclude=["app/evil"])
+
+
 def test_archive_refuses_to_follow_symlinks_inside_dest(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()

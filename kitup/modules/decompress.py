@@ -5,6 +5,7 @@ import fnmatch
 import gzip
 import lzma
 import os
+import posixpath
 import shutil
 import stat
 import tarfile
@@ -468,6 +469,9 @@ def _select_entries(
             name = _strip_name(name, strip_components)
             if name is None:
                 continue
+            if member.kind == "symlink":
+                # Validate against the final name: stripping changes the directory the target resolves from.
+                member = replace(member, link=_require_link(member.link, name))
             if include and not _matches(name, include):
                 continue
             if _matches(name, exclude):
@@ -523,7 +527,7 @@ def _iter_members(archive: _Archive) -> Iterator[_Member]:
             if info.isdir():
                 yield _Member(info.name, "dir", info, mode=_archive_mode(info.mode, 0o755))
             elif info.issym():
-                yield _Member(info.name, "symlink", info, link=_require_link(info.linkname, info.name))
+                yield _Member(info.name, "symlink", info, link=info.linkname)
             elif info.isreg():
                 yield _Member(
                     info.name,
@@ -542,12 +546,7 @@ def _iter_members(archive: _Archive) -> Iterator[_Member]:
             yield _Member(zip_info.filename, "dir", zip_info, mode=_archive_mode(raw_mode, 0o755))
         elif stat.S_ISLNK(raw_mode):
             link = archive.read(zip_info).decode("utf-8", "surrogateescape")
-            yield _Member(
-                zip_info.filename,
-                "symlink",
-                zip_info,
-                link=_require_link(link, zip_info.filename),
-            )
+            yield _Member(zip_info.filename, "symlink", zip_info, link=link)
         elif (raw_mode & 0o170000) in (0, stat.S_IFREG):
             yield _Member(
                 zip_info.filename,
@@ -597,9 +596,15 @@ def _require_no_conflicts(entries: dict[str, _Member]) -> None:
                 )
 
 
-def _require_link(link: str, member_name: str) -> str:
+def _require_link(link: str | None, member_name: str) -> str:
+    """Return a symlink target validated to stay inside the destination."""
     if not isinstance(link, str) or not link or "\0" in link:
         raise TaskFailed(f"invalid symlink target for archive member {member_name!r}")
+    if link.startswith("/"):
+        raise TaskFailed(f"unsafe absolute symlink target for archive member {member_name!r}: {link!r}")
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(member_name), link))
+    if resolved == ".." or resolved.startswith("../"):
+        raise TaskFailed(f"symlink target for archive member {member_name!r} escapes the destination: {link!r}")
     return link
 
 

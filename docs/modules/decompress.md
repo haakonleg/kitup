@@ -67,6 +67,7 @@ The format is detected from the archive contents, not the filename:
   running kitup.
 - Absolute member paths, `..` components, and entries that would write outside
   `dest` are rejected.
+- Symlink targets that are absolute or resolve outside `dest` are rejected.
 - A `dest` that is a symlink or a file is rejected.
 - Dry runs compare the archive without creating `dest` or writing files.
 
