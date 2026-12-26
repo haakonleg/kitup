@@ -36,7 +36,7 @@ def line(
             if lines and not lines[-1].endswith("\n"):
                 lines[-1] += "\n"
             new_lines = [*lines, rendered]
-        elif lines[index].rstrip("\n") == line:
+        elif lines[index].rstrip("\r\n") == line:
             new_lines = lines
         else:
             new_lines = list(lines)
@@ -70,13 +70,13 @@ def _matching_line(lines: list[str], desired: str, match: re.Pattern[str] | None
     if match is not None:
         # A replaced line may no longer satisfy `match`; accept an exact copy so re-runs converge.
         for index, existing in enumerate(lines):
-            if existing.rstrip("\n") == desired:
+            if existing.rstrip("\r\n") == desired:
                 return index
     return None
 
 
 def _line_matches(existing: str, desired: str, match: re.Pattern[str] | None) -> bool:
-    candidate = existing.rstrip("\n")
+    candidate = existing.rstrip("\r\n")
     if match is None:
         return candidate == desired
     return match.search(candidate) is not None

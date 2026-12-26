@@ -80,8 +80,8 @@ def _block_markers(marker: str) -> tuple[str, str]:
 
 
 def _block_bounds(lines: list[str], marker: str, begin: str, end: str) -> tuple[int, int] | None:
-    starts = [index for index, line in enumerate(lines) if line.rstrip("\n") == begin]
-    ends = [index for index, line in enumerate(lines) if line.rstrip("\n") == end]
+    starts = [index for index, line in enumerate(lines) if line.rstrip("\r\n") == begin]
+    ends = [index for index, line in enumerate(lines) if line.rstrip("\r\n") == end]
     if not starts and not ends:
         return None
     if len(starts) != 1 or len(ends) != 1 or starts[0] > ends[0]:
