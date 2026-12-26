@@ -71,6 +71,12 @@ def require_texts(values: Iterable[str], label: str) -> None:
         require_text(value, label)
 
 
+def require_no_leading_dash(value: str, label: str) -> None:
+    """Reject values that would be parsed as CLI options."""
+    if value.startswith("-"):
+        raise TaskFailed(f"{label} must not start with '-'")
+
+
 def require_identity(value: str | int | None, label: str) -> None:
     """Validate an optional user or group name or numeric ID."""
     if value is None:

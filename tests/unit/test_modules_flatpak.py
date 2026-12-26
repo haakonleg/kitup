@@ -146,6 +146,12 @@ def test_invalid_arguments_are_rejected(tmp_path):
         flatpak.packages([APP, "  "])
     with pytest.raises(TaskFailed, match="flatpak remote must not be empty"):
         flatpak.packages([APP], remote="  ")
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        flatpak.remote("--help", REMOTE_URL)
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        flatpak.packages(["--user"])
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        flatpak.packages([APP], remote="--help")
 
 
 def test_packages_present_installs_missing_refs_and_noops_when_installed(tmp_path):

@@ -16,6 +16,7 @@ from .._utils.validation import (
     normalize_strings,
     require_bool,
     require_collection,
+    require_no_leading_dash,
     require_path,
     require_state,
     require_success,
@@ -103,6 +104,8 @@ def swap(old: str, new: str, *, allowerasing: bool = False) -> CallResult:
     ctx = current_context()
     require_text(old, "package to remove")
     require_text(new, "package to install")
+    require_no_leading_dash(old, "package to remove")
+    require_no_leading_dash(new, "package to install")
     if _rpm_installed(ctx, new):
         return ctx.changed(changed=False, summary=f"ensure {new} replaces {old}", removed=old, installed=new)
 
@@ -184,6 +187,7 @@ def copr(project: str, *, state: State = "present") -> CallResult:
     ctx = current_context()
     require_state(state, "COPR")
     require_text(project, "COPR project")
+    require_no_leading_dash(project, "COPR project")
 
     configured = _copr_configured(_dnf_probe(ctx, ["copr", "list"], "could not list COPR repositories"), project)
 
@@ -505,8 +509,10 @@ def _split_names(names: list[str], *, group: bool) -> tuple[list[str], list[str]
         if group or name.startswith("@"):
             candidate = name.removeprefix("@")
             require_text(candidate, "group name")
+            require_no_leading_dash(candidate, "group name")
             group_names.append(candidate)
         else:
+            require_no_leading_dash(name, "package name")
             package_names.append(name)
     return unique_strings(group_names), unique_strings(package_names)
 

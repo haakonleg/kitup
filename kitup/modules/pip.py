@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import shutil
 from collections.abc import Iterable
 from pathlib import Path
@@ -19,6 +18,7 @@ from .._utils.validation import (
     require_bool,
     require_choice,
     require_collection,
+    require_no_leading_dash,
     require_path,
     require_state,
     require_texts,
@@ -41,6 +41,7 @@ _CONFIG_SCOPES: Final = ("global", "user", "site")
 _PIP_STATES: Final[tuple[PipState, ...]] = ("present", "absent", "latest")
 _VENV_PYTHON: Final = Path("bin") / "python"
 _VENV_CFG: Final = Path("pyvenv.cfg")
+_CANONICAL_TABLE: Final = str.maketrans({"_": "-", ".": "-"})
 
 
 def packages(
@@ -77,6 +78,8 @@ def packages(
     wanted = unique_strings(normalize_strings(names))
     require_collection(wanted, "package names")
     require_texts(wanted, "package name")
+    for name in wanted:
+        require_no_leading_dash(name, "package name")
     require_state(state, "pip", allowed=_PIP_STATES)
     require_bool(sudo, "sudo")
     extra = normalize_extra_args(extra_args)
@@ -482,7 +485,10 @@ def _config_target(
 
 def _canonical_option(option: str) -> str:
     """Canonicalize a pip config option name the way pip reads it (lowercase, dashes)."""
-    return re.sub(r"[-_.]+", "-", option).lower().lstrip("-")
+    result = option.translate(_CANONICAL_TABLE).lower().lstrip("-")
+    while "--" in result:
+        result = result.replace("--", "-")
+    return result
 
 
 def _normalize_config_value(value: object) -> str | list[str]:

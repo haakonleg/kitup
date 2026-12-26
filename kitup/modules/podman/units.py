@@ -8,6 +8,7 @@ from ..._utils.validation import (
     normalize_mode,
     require_bool,
     require_choice,
+    require_no_leading_dash,
     require_non_negative_int,
     require_scope,
     require_success,
@@ -54,6 +55,7 @@ def generate_systemd(
     ctx = current_context()
     require_scope(scope, "podman", is_root=ctx.sudo.is_root)
     require_text(name, "container name")
+    require_no_leading_dash(name, "container name")
     require_bool(new, "systemd new")
     mode = normalize_mode(mode)
     if restart_policy is not None:

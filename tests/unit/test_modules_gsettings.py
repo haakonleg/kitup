@@ -252,6 +252,10 @@ def test_invalid_arguments_are_rejected(tmp_path):
         gsettings.key("  ", "theme", "dark")
     with pytest.raises(TaskFailed, match="gsettings key must not be empty"):
         gsettings.key("org.example", "  ", "dark")
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        gsettings.key("--help", "theme", "dark")
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        gsettings.key("org.example", "--help", "dark")
 
 
 def test_unrepresentable_values_are_rejected_before_running_gsettings(tmp_path):

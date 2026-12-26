@@ -236,6 +236,8 @@ def test_image_rejects_invalid_arguments(tmp_path):
         podman.image(IMAGE, force="yes")
     with pytest.raises(TaskFailed, match="image name must not be empty"):
         podman.image("  ")
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        podman.image("--help")
 
 
 def test_build_scenarios(tmp_path):
@@ -349,6 +351,8 @@ def test_build_rejects_invalid_arguments(tmp_path):
         podman.build(build_dir, tag=IMAGE, containerfile=tmp_path / "missing")
     with pytest.raises(TaskFailed, match="invalid build argument name"):
         podman.build(build_dir, tag=IMAGE, build_args={"bad-name": "value"})
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        podman.build(build_dir, tag="--help")
 
 
 def test_tag_scenarios(tmp_path):
@@ -1391,6 +1395,16 @@ def test_invalid_arguments_are_rejected(tmp_path):
         podman.login(REGISTRY, username="kitup", password=" ")
     with pytest.raises(TaskFailed, match="must not contain newlines"):
         podman.login(REGISTRY, username="kitup", password="secret\nmore")
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        podman.login("--help", username="kitup", password="secret")
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        podman.logout("--help")
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        podman.tag("--help", ["other"])
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        podman.tag(IMAGE, ["--help"])
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        podman.generate_systemd("--help", dest=tmp_path)
 
     with pytest.raises(TaskFailed, match="invalid systemd restart policy"):
         podman.generate_systemd(CONTAINER, dest=tmp_path, restart_policy="sometimes")

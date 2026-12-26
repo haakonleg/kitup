@@ -6,7 +6,7 @@ from typing import Any
 
 from .._utils import gvariant
 from .._utils.locale import parsable_env
-from .._utils.validation import State, require_state, require_text
+from .._utils.validation import State, require_no_leading_dash, require_state, require_text
 from ..context import TaskContext, current_context
 from ..errors import TaskFailed
 from ..registry import module
@@ -74,6 +74,8 @@ def _require_key_args(ctx: TaskContext, schema: str, key: str) -> None:
     """Validate a schema and key name and reject running as root."""
     require_text(schema, "gsettings schema")
     require_text(key, "gsettings key")
+    require_no_leading_dash(schema, "gsettings schema")
+    require_no_leading_dash(key, "gsettings key")
     gvariant.require_user_session(ctx, "gsettings")
 
 

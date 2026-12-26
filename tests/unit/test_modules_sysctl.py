@@ -322,6 +322,10 @@ def test_invalid_arguments_are_rejected(tmp_path):
         sysctl.key("vm.swappiness", ["10"])
     with pytest.raises(TaskFailed, match="must be an absolute path"):
         sysctl.key("vm.swappiness", 10, file="relative.conf")
+    with pytest.raises(TaskFailed, match="invalid sysctl key"):
+        sysctl.key("--help", 10)
+    with pytest.raises(TaskFailed, match="invalid sysctl key"):
+        sysctl.key("-foo", 10)
 
 
 def test_runtime_write_failure_leaves_file_untouched(tmp_path):

@@ -14,7 +14,7 @@ from typing import Final
 from ..errors import TaskFailed
 
 _DIST_NAME_RE: Final = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
-_NORMALIZE_RE: Final = re.compile(r"[-_.]+")
+_NORMALIZE_TABLE: Final = str.maketrans({"_": "-", ".": "-"})
 _REQUIREMENT_RE: Final = re.compile(
     r"(?P<name>[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)(?:\[(?P<extras>[^\]]*)\])?\s*(?P<rest>.*)",
 )
@@ -24,7 +24,10 @@ _SPECIFIER_OP_RE: Final = re.compile(r"(?:===|==|!=|~=|>=|<=|>|<)")
 
 def normalize_dist_name(name: str) -> str:
     """Normalize a distribution name per PEP 503."""
-    return _NORMALIZE_RE.sub("-", name).lower()
+    result = name.translate(_NORMALIZE_TABLE).lower()
+    while "--" in result:
+        result = result.replace("--", "-")
+    return result
 
 
 def dist_name_of(requirement: str) -> str:

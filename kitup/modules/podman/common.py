@@ -44,7 +44,7 @@ IMAGE_TRANSPORTS: Final[tuple[str, ...]] = (
     "sif:",
 )
 OBJECT_NAME: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
-UNIT_NAME: Final = re.compile(r"[A-Za-z0-9@_.:-]+")
+UNIT_NAME: Final = re.compile(r"[A-Za-z0-9@_.:][A-Za-z0-9@_.:-]*")
 ENV_KEY: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 QUADLET_KEY: Final = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 NATIVE_QUADLET_KEYS: Final[frozenset[str]] = frozenset({"ContainerName", "Image", "Exec", "StopTimeout", "PodmanArgs"})

@@ -431,6 +431,16 @@ def test_invalid_arguments_are_errors(tmp_path):
         dnf.copr("owner/project", state="invalid")
     with pytest.raises(TaskFailed, match="invalid repository state"):
         dnf.repository("https://example.test/tool.repo", state="invalid")
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        dnf.packages(["--installroot=/evil"])
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        dnf.packages(["@--evil-group"])
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        dnf.swap("--allowerasing", "foo")
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        dnf.swap("foo", "--allowerasing")
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        dnf.copr("--help")
 
 
 def test_autoremove_scenarios(tmp_path):

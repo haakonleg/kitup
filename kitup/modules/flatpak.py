@@ -8,6 +8,7 @@ from .._utils.validation import (
     normalize_strings,
     require_bool,
     require_collection,
+    require_no_leading_dash,
     require_scope,
     require_state,
     require_success,
@@ -31,6 +32,7 @@ def remote(
     require_state(state, "flatpak")
     flag = _scope_flag(ctx, scope)
     require_text(name, "flatpak remote name")
+    require_no_leading_dash(name, "flatpak remote name")
     require_bool(gpg_verify, "flatpak gpg_verify")
 
     if state == "present":
@@ -74,12 +76,15 @@ def packages(
     flag = _scope_flag(ctx, scope)
     if remote is not None:
         require_text(remote, "flatpak remote")
+        require_no_leading_dash(remote, "flatpak remote")
         if state == "absent":
             raise TaskFailed("remote is only supported when state is 'present'")
 
     wanted = unique_strings(normalize_strings(names))
     require_collection(wanted, "flatpak refs")
     require_texts(wanted, "flatpak ref")
+    for name in wanted:
+        require_no_leading_dash(name, "flatpak ref")
 
     installed = _installed_refs(ctx, flag)
 

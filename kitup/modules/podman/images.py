@@ -9,6 +9,7 @@ from ..._utils.validation import (
     require_bool,
     require_choice,
     require_collection,
+    require_no_leading_dash,
     require_path,
     require_state,
     require_text,
@@ -53,6 +54,7 @@ def image(
     """
     ctx = current_context()
     require_text(name, "image name")
+    require_no_leading_dash(name, "image name")
     if source is not None:
         require_text(source, "image source")
     require_state(state, "image")
@@ -124,6 +126,7 @@ def build(
     ctx = current_context()
     require_path(context, "build context")
     require_text(tag, "image tag")
+    require_no_leading_dash(tag, "image tag")
     require_bool(pull, "build pull")
     require_bool(force, "build force")
     require_bool(no_cache, "build no_cache")
@@ -168,9 +171,12 @@ def tag(image: str, targets: str | Iterable[str], *, sudo: bool = False) -> Call
     """Add one or more target names to a local image."""
     ctx = current_context()
     require_text(image, "image name")
+    require_no_leading_dash(image, "image name")
     wanted = unique_strings(normalize_strings(targets))
     require_collection(wanted, "image targets")
     require_texts(wanted, "image target")
+    for target in wanted:
+        require_no_leading_dash(target, "image target")
     require_bool(sudo, "tag sudo")
 
     podman_command = podman(ctx)

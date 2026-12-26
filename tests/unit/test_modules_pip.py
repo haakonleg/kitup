@@ -479,6 +479,10 @@ def test_packages_validates_arguments(tmp_path):
         pip.packages(["ok"], extra_args=[""])
     with pytest.raises(TaskFailed, match="venv must not be empty"):
         pip.packages(["ok"], venv=" ")
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        pip.packages(["--target=/evil"])
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        pip.packages(["--index-url=http://evil.com"])
     for bad in (
         "git+https://github.com/org/repo.git",
         "https://example.com/pkg.whl",

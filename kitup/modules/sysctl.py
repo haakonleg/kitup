@@ -15,7 +15,7 @@ from ..results import CallResult
 module("sysctl", "Kernel parameters at runtime and in sysctl files.")
 
 
-_KEY_PATTERN: Final = r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*"
+_KEY_PATTERN: Final = r"[A-Za-z0-9_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*"
 
 
 def key(

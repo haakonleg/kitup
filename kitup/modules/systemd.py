@@ -3,7 +3,14 @@
 from typing import Final, Literal
 
 from .._utils.text import parse_properties
-from .._utils.validation import require_bool, require_scope, require_state, require_success, require_text
+from .._utils.validation import (
+    require_bool,
+    require_no_leading_dash,
+    require_scope,
+    require_state,
+    require_success,
+    require_text,
+)
 from ..context import TaskContext, current_context
 from ..errors import TaskFailed
 from ..registry import module
@@ -39,6 +46,7 @@ def unit(
     """Ensure a unit's enabled and active state."""
     ctx = current_context()
     require_text(unit, "systemd unit")
+    require_no_leading_dash(unit, "systemd unit")
     if enabled is None and state is None:
         raise TaskFailed("systemd unit requires enabled or state")
     if enabled is not None:

@@ -99,6 +99,8 @@ def test_invalid_arguments_are_rejected(tmp_path):
         systemd.unit("app.service")
     with pytest.raises(TaskFailed, match="systemd enabled must be a boolean"):
         systemd.unit("app.service", enabled="yes")  # type: ignore[arg-type]
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        systemd.unit("--now", enabled=True)
 
 
 def test_dry_run_does_not_enable_or_start(tmp_path):

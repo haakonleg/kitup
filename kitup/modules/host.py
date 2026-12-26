@@ -256,6 +256,8 @@ def _require_hostname(value: str) -> str:
 
 
 def _require_pretty(value: str) -> str:
+    if value.startswith("-"):
+        raise TaskFailed("pretty hostname must not start with '-'")
     if has_control_characters(value):
         raise TaskFailed("pretty hostname must not contain control characters")
     return value.strip()
@@ -263,6 +265,8 @@ def _require_pretty(value: str) -> str:
 
 def _require_token(value: str, label: str) -> None:
     require_text(value, label)
+    if value.startswith("-"):
+        raise TaskFailed(f"{label} must not start with '-'")
     if any(char.isspace() for char in value):
         raise TaskFailed(f"{label} must not contain whitespace")
     if has_control_characters(value):

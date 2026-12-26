@@ -4,6 +4,15 @@ from kitup._utils import text, validation
 from kitup.errors import TaskFailed
 
 
+def test_require_no_leading_dash_rejects_option_like_values():
+    for value in ("-foo", "--foo", "--installroot=/evil", "-"):
+        with pytest.raises(TaskFailed, match="must not start with '-'"):
+            validation.require_no_leading_dash(value, "test label")
+
+    for value in ("foo", "foo-bar", "foo_bar", "@group", "org.gnome.Interface"):
+        validation.require_no_leading_dash(value, "test label")
+
+
 def test_has_control_characters_covers_exemptions_and_line_breaks():
     assert not validation.has_control_characters("plain text")
     assert not validation.has_control_characters("a\tb", allow="\t")

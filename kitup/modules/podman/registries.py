@@ -11,6 +11,7 @@ from ..._utils.validation import (
     normalize_mode,
     normalize_strings,
     require_bool,
+    require_no_leading_dash,
     require_path,
     require_scope,
     require_state,
@@ -115,6 +116,7 @@ def login(
     """Log in to a container registry using a password from stdin."""
     ctx = current_context()
     require_text(registry, "registry")
+    require_no_leading_dash(registry, "registry")
     require_text(username, "registry username")
     require_text(password, "registry password")
     if any(character in password for character in ("\n", "\r", "\0")):
@@ -149,6 +151,7 @@ def logout(registry: str, *, authfile: str | Path | None = None, sudo: bool = Fa
     """Log out of a container registry."""
     ctx = current_context()
     require_text(registry, "registry")
+    require_no_leading_dash(registry, "registry")
     authfile_args = _authfile_args(authfile)
     require_bool(sudo, "registry sudo")
 
