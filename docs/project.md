@@ -261,6 +261,11 @@ Overlays add or replace files for their bundle id, including external bundles.
 Extra overlays win over the project overlay, and all overlays win over the
 bundle's own files.
 
+The merged view is read-only and contained. Writing through it raises
+`TaskFailed`, and so does any join that would leave the view, such as an
+absolute segment or `..` past the view root; `..` that stays inside the view
+is collapsed lexically.
+
 Iterate the merged view to copy a resource tree, or read entries with `Path`
 methods such as `read_text()`:
 
@@ -295,6 +300,8 @@ Relative source paths passed to modules such as `files.copy()` and
 2. Any other relative path, such as `"nested/app.conf"`, resolves against the
    bundle directory without overlays.
 3. Absolute paths and `~` are used as-is.
+
+Relative source paths must not contain `..` components.
 
 ## Custom modules
 

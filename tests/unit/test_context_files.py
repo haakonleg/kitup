@@ -1,6 +1,6 @@
 """Tests for the merged ``ctx.files`` view and module source resolution."""
 
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import pytest
 
@@ -139,6 +139,80 @@ def test_files_view_is_read_only(tmp_path):
     for action in actions:
         with pytest.raises(TaskFailed, match="read-only"):
             action()
+
+
+def test_files_rejects_joins_that_escape_the_merged_view(tmp_path):
+    ctx, bundle_dir = project(tmp_path)
+    write(bundle_dir / "files" / "inside.conf", "inside\n")
+    outside = tmp_path / "outside.conf"
+    write(outside, "outside\n")
+    merged = ctx.files
+
+    escapes = (
+        lambda: merged / str(outside),
+        lambda: merged / outside,
+        lambda: merged / "/etc/passwd",
+        lambda: merged / "..",
+        lambda: merged / "../outside.conf",
+        lambda: merged / "nested" / ".." / ".." / "outside.conf",
+        lambda: merged.parent,
+    )
+    for escape in escapes:
+        with pytest.raises(TaskFailed, match="escapes the merged files view"):
+            escape()
+
+
+def test_files_collapses_dotdot_that_stays_inside_the_view(tmp_path):
+    ctx, bundle_dir = project(tmp_path)
+    write(bundle_dir / "files" / "shared.conf", "bundle\n")
+    write(bundle_dir / "files" / "nested" / "app.conf", "bundle\n")
+    write(tmp_path / "files" / "base" / "shared.conf", "overlay\n")
+    merged = ctx.files
+
+    entry = merged / "nested" / ".." / "shared.conf"
+
+    assert isinstance(entry, OverlayPath)
+    assert entry.relative == PurePath("shared.conf")
+    assert entry.read_text(encoding="utf-8") == "overlay\n"
+    assert real_path(entry) == tmp_path / "files" / "base" / "shared.conf"
+    assert ctx.source_label(entry) == "shared.conf"
+
+
+def test_files_readlink_rejoins_stay_inside_the_view(tmp_path):
+    ctx, bundle_dir = project(tmp_path)
+    write(bundle_dir / "files" / "target.conf", "target\n")
+    (bundle_dir / "files" / "link").symlink_to("target.conf")
+    (bundle_dir / "files" / "nested").mkdir()
+    (bundle_dir / "files" / "nested" / "uplink").symlink_to("../target.conf")
+    (bundle_dir / "files" / "escape").symlink_to("../outside.conf")
+
+    link = ctx.files / "link"
+    assert link.readlink() == Path("target.conf")
+    resolved = link.parent / link.readlink()
+    assert isinstance(resolved, OverlayPath)
+    assert resolved.read_text(encoding="utf-8") == "target\n"
+
+    uplink = ctx.files / "nested" / "uplink"
+    assert uplink.readlink() == Path("../target.conf")
+    assert (uplink.parent / uplink.readlink()).read_text(encoding="utf-8") == "target\n"
+
+    escape = ctx.files / "escape"
+    assert escape.readlink() == Path("../outside.conf")
+    with pytest.raises(TaskFailed, match="escapes the merged files view"):
+        ctx.files / escape.readlink()
+
+
+def test_resolve_source_rejects_dotdot_in_relative_paths(tmp_path):
+    ctx, bundle_dir = project(tmp_path)
+    write(bundle_dir / "files" / "shared.conf", "bundle\n")
+
+    sources = ("..", "../outside.conf", "files/../outside.conf", "files/../../etc/passwd", "nested/../../outside.conf")
+    for source in sources:
+        with pytest.raises(TaskFailed, match="must not contain"):
+            ctx.resolve_source(source)
+
+    with pytest.raises(TaskFailed, match="must not contain"):
+        files.copy("files/../../etc/passwd", tmp_path / "out.conf")
 
 
 def test_resolve_source_and_real_path_apply_overlays_and_fallbacks(tmp_path):

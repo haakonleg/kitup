@@ -210,8 +210,9 @@ When changing packaging or the zipapp builder:
   `files/<path>` resolves inside the merged `ctx.files` view (the bundle's
   `files/` directory, the project's `files/<bundle id>/` overlay, and any
   `--files-path` overlays, in increasing precedence), and any other relative
-  path resolves against the bundle directory without overlays. Do not add
-  module-specific path resolvers.
+  path resolves against the bundle directory without overlays. Relative source
+  paths must not contain `..` components. Do not add module-specific path
+  resolvers.
 - Keep all documentation user-facing: document the public API and commands,
   omit internal implementation details or unnecessary information, and update it
   when public APIs or commands change.

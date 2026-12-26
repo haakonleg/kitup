@@ -218,6 +218,7 @@ class TaskContext:
         Absolute paths are returned unchanged. A bare name or a ``files/...``
         path resolves inside :attr:`files`, so project overlays apply. Any other
         relative path resolves against the bundle directory without overlays.
+        Relative paths must not contain ``..`` components.
         """
         source = expand_path(real_path(path), error=TaskFailed)
         if source.is_absolute():
@@ -225,6 +226,8 @@ class TaskContext:
         if self._bundle_path is None:
             raise TaskFailed(f"cannot resolve relative source path: {source}")
         parts = source.parts
+        if ".." in parts:
+            raise TaskFailed(f"relative source path must not contain '..': {source}")
         if len(parts) == 1:
             return real_path(self.files / source)
         if parts and parts[0] == FILES_DIR:

@@ -28,12 +28,27 @@ def _relative_to_prefix(nominal: str, prefix: PurePath) -> PurePath | None:
         return None
 
 
+def _normalize_rel(rel: PurePath) -> PurePath | None:
+    """Collapse ``..`` components lexically, or return ``None`` when they escape the view root."""
+    parts: list[str] = []
+    for part in rel.parts:
+        if part == "..":
+            if not parts:
+                return None
+            parts.pop()
+        else:
+            parts.append(part)
+    return PurePath(*parts)
+
+
 class OverlayPath(Path):
     """Read-only path that merges a bundle's ``files`` directory with its overlay.
 
     Instances are produced by :attr:`kitup.context.TaskContext.files`. The path
     string is a synthetic prefix that never exists on disk, so handing one to a
-    raw ``os`` call fails loudly instead of reading an unmerged file. Use
+    raw ``os`` call fails loudly instead of reading an unmerged file. Joins that
+    would leave the view, such as absolute segments or ``..`` past the root,
+    raise ``TaskFailed``; ``..`` that stays inside is collapsed lexically. Use
     :func:`real_path` to reach the concrete file behind an entry. Iterate with
     ``iterdir()``; ``glob()``, ``rglob()``, and ``walk()`` are not supported.
     """
@@ -61,9 +76,12 @@ class OverlayPath(Path):
     def with_segments(self, *pathsegments: str | os.PathLike[str]) -> Self:
         path = super().with_segments(*pathsegments)
         rel = _relative_to_prefix(str(path), self._prefix)
+        if rel is not None:
+            # Collapse ".." lexically: the synthetic prefix never reaches the
+            # OS, so a normalized _rel cannot traverse out of the roots.
+            rel = _normalize_rel(rel)
         if rel is None:
-            # The join escaped the synthetic prefix, so it is a plain path.
-            return cast(Self, Path(str(path)))
+            raise TaskFailed(f"path {str(path)!r} escapes the merged files view")
         path._roots = self._roots
         path._prefix = self._prefix
         path._rel = rel
@@ -127,8 +145,14 @@ class OverlayPath(Path):
 
     @override
     def readlink(self) -> Self:
-        target = self._require_backing().readlink()
-        return self.with_segments(target)
+        """Return the raw link target, matching :meth:`pathlib.Path.readlink`.
+
+        The target is returned as a plain path exactly as stored in the link,
+        so it can be passed to ``files.symlink()`` verbatim; join it onto an
+        entry to resolve it within the merged view.
+        """
+        # The raw target is not a view entry, so it cannot stay an OverlayPath.
+        return cast(Self, self._require_backing().readlink())
 
     @override
     def open(self, *args: Any, **kwargs: Any) -> Any:
