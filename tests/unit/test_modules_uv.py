@@ -372,8 +372,10 @@ def test_dependency_configuration_errors(tmp_path):
     write_pyproject(valid)
     make_context(tmp_path, command=FakeCommandRunner())
 
-    with pytest.raises(TaskFailed, match="must be a single key, not dotted"):
+    with pytest.raises(TaskFailed, match="single bare key part"):
         uv.dependencies(["ruff"], project=valid, group="a.b")
+    with pytest.raises(TaskFailed, match="single bare key part"):
+        uv.dependencies(["ruff"], project=valid, group='"a.b"')
 
     # dependencies must be an array of strings
     non_array = tmp_path / "non-array"
@@ -1199,7 +1201,7 @@ def test_config_validates_arguments_before_touching_the_file(tmp_path):
     with pytest.raises(TaskFailed, match="uv config option"):
         uv.config("bad key", value=True, path=missing)
     with pytest.raises(TaskFailed, match="uv config option"):
-        uv.config('"quoted"', value=True, path=missing)
+        uv.config('"unbalanced', value=True, path=missing)
     with pytest.raises(TaskFailed, match="config sudo must be a boolean"):
         uv.config("native-tls", value=True, path=missing, sudo="yes")
     with pytest.raises(TaskFailed, match="config path must not be empty"):
@@ -1215,6 +1217,17 @@ def test_config_validates_arguments_before_touching_the_file(tmp_path):
     with pytest.raises(TaskFailed, match="toml value must not be empty"):
         uv.config("native-tls", value="  ", path=missing)
     assert not missing.exists()
+
+
+def test_config_quoted_option_targets_literal_key(tmp_path):
+    target = tmp_path / "uv.toml"
+    make_context(tmp_path)
+
+    result = uv.config('"a.b"', value=True, path=target)
+
+    assert result.changed is True
+    assert target.read_text(encoding="utf-8") == '"a.b" = true\n'
+    assert uv.config('"a.b"', value=True, path=target).changed is False
 
 
 def test_convergence_probe_operational_error_raises(tmp_path):

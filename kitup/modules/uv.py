@@ -273,7 +273,7 @@ def config(
     ``scope="project"`` can be a no-op when both exist. ``scope`` selects the
     default target; pass ``path`` to edit another TOML file (``pyproject.toml``
     uses ``[tool.uv]``, ``uv.toml`` its top-level keys). ``option`` is a possibly
-    dotted bare TOML key; ``value`` follows TOML types and a missing file is
+    dotted TOML key; ``value`` follows TOML types and a missing file is
     created. ``sudo`` defaults to ``True`` for system scope without ``path``;
     user scope rejects ``sudo=True`` without a ``path`` and cannot run as root.
     Array-of-tables (``[[tool.uv.index]]``) cannot be edited.
@@ -484,10 +484,10 @@ def _python_args(python: str | None) -> list[str]:
 
 def _require_group_name(group: str) -> str:
     """Validate a dependency group name: a single bare TOML key part (dots would nest a table)."""
-    key = toml_ops.require_toml_key(group, "dependency group")
-    if "." in key:
-        raise TaskFailed(f"dependency group must be a single key, not dotted: {group!r}")
-    return key
+    parts = toml_ops.toml_key_parts(group, "dependency group")
+    if len(parts) != 1 or parts[0] != group.strip():
+        raise TaskFailed(f"dependency group must be a single bare key part: {group!r}")
+    return parts[0]
 
 
 def _parse_registry_requirement(name: str, *, state: UvState, tool: bool) -> Requirement:

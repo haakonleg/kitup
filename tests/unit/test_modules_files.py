@@ -1319,10 +1319,10 @@ def test_ini_and_toml_validation_errors(tmp_path):
         files.toml(path, table="s", key="a", value=1, state="unknown")
     with pytest.raises(TaskFailed, match="toml path must not be empty"):
         files.toml("", table="s", key="a", value=1)
-    with pytest.raises(TaskFailed, match="toml table must use bare key parts"):
+    with pytest.raises(TaskFailed, match="toml table is not valid TOML key text"):
         files.toml(path, table="a b", key="a", value=1)
-    with pytest.raises(TaskFailed, match="toml key must use bare key parts"):
-        files.toml(path, table="s", key='"quoted"', value=1)
+    with pytest.raises(TaskFailed, match="toml key is not valid TOML key text"):
+        files.toml(path, table="s", key='"unbalanced', value=1)
     with pytest.raises(TaskFailed, match="requires a key"):
         files.toml(path, table="s", value=1)
     with pytest.raises(TaskFailed, match="requires a value"):
@@ -1352,6 +1352,26 @@ def test_ini_and_toml_validation_errors(tmp_path):
         files.toml(tmp_path / "missing.toml", key="a", create=False)
 
     assert ctx.changes == []
+
+
+def test_toml_quoted_keys_target_literal_keys(tmp_path):
+    path = tmp_path / "app.toml"
+    path.write_text('[s]\n"a.b" = 1\n', encoding="utf-8")
+    context(tmp_path)
+
+    # a quoted key targets the literal key and updates it in place
+    result = files.toml(path, table="s", key='"a.b"', value=2)
+    assert result.changed is True
+    assert path.read_text(encoding="utf-8") == '[s]\n"a.b" = 2\n'
+
+    # re-running converges; the dotted spelling stays a different key
+    assert files.toml(path, table="s", key='"a.b"', value=2).changed is False
+    assert files.toml(path, table="s", key="a.b", value=3).changed is True
+    assert path.read_text(encoding="utf-8") == '[s]\n"a.b" = 2\na.b = 3\n'
+
+    # removing the quoted key leaves the dotted one
+    assert files.toml(path, table="s", key='"a.b"', state="absent").changed is True
+    assert path.read_text(encoding="utf-8") == "[s]\na.b = 3\n"
 
 
 def test_ini_and_toml_reject_directories_symlinks_and_non_utf8_files(tmp_path):

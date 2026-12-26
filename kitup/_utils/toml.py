@@ -22,6 +22,8 @@ from .validation import has_control_characters, require_text
 
 type TomlValue = str | bool | int | float | Iterable[str]
 type _KeyAction = Literal["added", "replaced", "unchanged"]
+# One TOML key or table name as components.
+type _KeyParts = tuple[str, ...]
 
 _BARE_KEY_RE: Final = re.compile(r"[A-Za-z0-9_-]+")
 _KEY_PART: Final = r'(?:[A-Za-z0-9_-]+|"(?:[^"\\\n]|\\.)*"|\'[^\'\n]*\')'
@@ -31,20 +33,20 @@ _AOT_HEADER_RE: Final = re.compile(r"^\[\[(?P<name>[^\]\n]+?)\]\]\s*(?:#.*)?$")
 
 
 class _Header(NamedTuple):
-    """One table header line: ``line_index``, dotted table ``name``, and AoT flag."""
+    """One table header line: ``line_index``, table name components, and AoT flag."""
 
     line_index: int
-    name: str
+    name: _KeyParts
     is_array: bool
 
 
 class _Entry(NamedTuple):
-    """One key/value entry: first line, end (just past the last line), table, key, raw value."""
+    """One key/value entry: first line, end (just past the last line), table, key components, raw value."""
 
     line_index: int
     end: int
-    table: str | None
-    key: str
+    table: _KeyParts | None
+    key: _KeyParts
     value: str
 
 
@@ -107,20 +109,33 @@ def toml_value(value: object) -> str:
     raise TaskFailed(f"unsupported toml value type: {type(value).__name__}")
 
 
-def require_toml_key(key: str, label: str = "toml key") -> str:
-    """Validate a dotted bare TOML key (``a.b-c``) and return it normalized."""
+def toml_key_parts(key: str, label: str = "toml key") -> tuple[str, ...]:
+    """Validate TOML key text and return its components.
+
+    ``tomllib`` decides validity; malformed key text raises ``TaskFailed``.
+    """
     if not isinstance(key, str):
         raise TaskFailed(f"{label} must be a string")
     require_text(key, label)
     if has_control_characters(key):
         raise TaskFailed(f"{label} must not contain control characters")
+    try:
+        data = tomllib.loads(f"{key} = 0\n")
+    except tomllib.TOMLDecodeError as exc:
+        raise TaskFailed(f"{label} is not valid TOML key text: {key!r}") from exc
     parts: list[str] = []
-    for part in key.split("."):
-        stripped = part.strip()
-        if _BARE_KEY_RE.fullmatch(stripped) is None:
-            raise TaskFailed(f"{label} must use bare key parts (letters, digits, '_', '-'): {key!r}")
-        parts.append(stripped)
-    return ".".join(parts)
+    node: object = data
+    while isinstance(node, dict):
+        name, node = next(iter(node.items()))
+        parts.append(name)
+    if node != 0 or not parts:
+        raise TaskFailed(f"{label} is not valid TOML key text: {key!r}")
+    return tuple(parts)
+
+
+def require_toml_key(key: str, label: str = "toml key") -> str:
+    """Validate TOML key text and return its normalized form."""
+    return _render_key(toml_key_parts(key, label))
 
 
 def array_items(lines: list[str], table: str | None, key: str) -> list[str] | None:
@@ -128,11 +143,11 @@ def array_items(lines: list[str], table: str | None, key: str) -> list[str] | No
 
     Raise ``TaskFailed`` when the entry is not an array of strings.
     """
-    _, entries, table, key = _scan_resolved(lines, table, key)
-    return _array_items(entries, table, key)
+    _, entries, resolved_table, resolved_key = _scan_resolved(lines, table, key)
+    return _array_items(entries, resolved_table, resolved_key)
 
 
-def _array_items(entries: list[_Entry], table: str | None, key: str) -> list[str] | None:
+def _array_items(entries: list[_Entry], table: _KeyParts | None, key: _KeyParts) -> list[str] | None:
     """Return the array items for ``table``/``key`` from an existing scan."""
     entry = _find_entry(entries, table, key)
     if entry is None:
@@ -147,17 +162,23 @@ def set_key(lines: list[str], table: str | None, key: str, value_text: str) -> t
     duplicates, or insert at the end of the table. Dotted keys resolve against
     existing sub-table and dotted-key forms.
     """
-    headers, entries, table, key = _scan_resolved(lines, table, key)
-    return _set_key_scanned(lines, headers, entries, table, key, value_text)
+    headers, entries, resolved_table, resolved_key = _scan_resolved(lines, table, key)
+    return _set_key_scanned(lines, headers, entries, resolved_table, resolved_key, value_text)
 
 
 def _set_key_scanned(
-    lines: list[str], headers: list[_Header], entries: list[_Entry], table: str | None, key: str, value_text: str
+    lines: list[str],
+    headers: list[_Header],
+    entries: list[_Entry],
+    table: _KeyParts | None,
+    key: _KeyParts,
+    value_text: str,
 ) -> tuple[list[str], _KeyAction]:
     """Set a key using an existing header and entry scan."""
     span = _table_span(lines, headers, table)
     matches = [entry for entry in entries if entry.table == table and entry.key == key]
-    rendered = f"{key} = {value_text}{newline_of(lines)}"
+    rendered = f"{_render_key(key)} = {value_text}{newline_of(lines)}"
+    expected = _checked_value(value_text, key)
     if matches:
         first = matches[0]
         if len(matches) == 1 and _value_equals(first, value_text):
@@ -166,22 +187,22 @@ def _set_key_scanned(
         new_lines = [line for index, line in enumerate(lines) if index not in drop]
         # every dropped index is >= first.line_index, so the block lands exactly there
         new_lines[first.line_index : first.line_index] = [rendered]
-        _validate_edit(new_lines, table, key, _checked_value(value_text, key), present=True)
+        _validate_edit(new_lines, table, key, expected, present=True)
         return new_lines, "replaced"
     new_lines = _insert_block(lines, span, table, [rendered], newline_of(lines))
-    _validate_edit(new_lines, table, key, _checked_value(value_text, key), present=True)
+    _validate_edit(new_lines, table, key, expected, present=True)
     return new_lines, "added"
 
 
 def remove_key(lines: list[str], table: str | None, key: str) -> list[str]:
     """Return ``lines`` without the ``key`` entry in ``table``, unchanged when absent."""
-    headers, entries, table, key = _scan_resolved(lines, table, key)
-    _table_span(lines, headers, table)  # rejects array-of-tables targets
-    drop = _entry_indices([entry for entry in entries if entry.table == table and entry.key == key])
+    headers, entries, resolved_table, resolved_key = _scan_resolved(lines, table, key)
+    _table_span(lines, headers, resolved_table)  # rejects array-of-tables targets
+    drop = _entry_indices(entry for entry in entries if entry.table == resolved_table and entry.key == resolved_key)
     if not drop:
         return lines
     new_lines = [line for index, line in enumerate(lines) if index not in drop]
-    _validate_edit(new_lines, table, key, None, present=False)
+    _validate_edit(new_lines, resolved_table, resolved_key, None, present=False)
     return new_lines
 
 
@@ -192,22 +213,19 @@ def remove_table(lines: list[str], table: str) -> list[str]:
     Array-of-tables targets are rejected.
     """
     headers, entries = _scan(lines)
-    span = _table_span(lines, headers, table)  # rejects array-of-tables targets
+    parts = _parse_key_text(table)
+    span = _table_span(lines, headers, parts)  # rejects array-of-tables targets
     new_lines: list[str]
     if span is not None:
-        header = next(item for item in headers if item.name == table and not item.is_array)
+        header = next(item for item in headers if item.name == parts and not item.is_array)
         start, end = header.line_index, span[1]
         new_lines = [line for index, line in enumerate(lines) if not start <= index < end]
     else:
-        drop = _entry_indices(
-            entry
-            for entry in entries
-            if entry.table is None and (entry.key == table or entry.key.startswith(table + "."))
-        )
+        drop = _entry_indices(entry for entry in entries if entry.table is None and entry.key[: len(parts)] == parts)
         if not drop:
             return lines
         new_lines = [line for index, line in enumerate(lines) if index not in drop]
-    _validate_table_absent(new_lines, table)
+    _validate_table_absent(new_lines, parts)
     return new_lines
 
 
@@ -217,21 +235,26 @@ def set_array(lines: list[str], table: str | None, key: str, items: list[str]) -
     Keep an equal existing entry; otherwise preserve its single- or multi-line
     style. Return ``(lines, action)``.
     """
-    headers, entries, table, key = _scan_resolved(lines, table, key)
-    return _set_array_scanned(lines, headers, entries, table, key, items)
+    headers, entries, resolved_table, resolved_key = _scan_resolved(lines, table, key)
+    return _set_array_scanned(lines, headers, entries, resolved_table, resolved_key, items)
 
 
 def _set_array_scanned(
-    lines: list[str], headers: list[_Header], entries: list[_Entry], table: str | None, key: str, items: list[str]
+    lines: list[str],
+    headers: list[_Header],
+    entries: list[_Entry],
+    table: _KeyParts | None,
+    key: _KeyParts,
+    items: list[str],
 ) -> tuple[list[str], _KeyAction]:
     """Set an array using an existing header and entry scan."""
     span = _table_span(lines, headers, table)
     entry = _find_entry(entries, table, key)
-    rendered_items = [toml_string(item) for item in items]
     nl = newline_of(lines)
+    if entry is not None and _parse_array(entry.value, key, table) == items:
+        return lines, "unchanged"
+    rendered_items = [toml_string(item) for item in items]
     if entry is not None:
-        if _parse_array(entry.value, key, table) == items:
-            return lines, "unchanged"
         block = _render_array_block(key, rendered_items, multiline=entry.end - entry.line_index > 1, nl=nl)
         new_lines = list(lines)
         new_lines[entry.line_index : entry.end] = block
@@ -326,14 +349,14 @@ def _set_array_value(
 
     A missing or non-array entry is written via :func:`set_key`.
     """
-    headers, entries, table, key = _scan_resolved(lines, table, key)
+    headers, entries, resolved_table, resolved_key = _scan_resolved(lines, table, key)
     try:
-        existing = _array_items(entries, table, key)
+        existing = _array_items(entries, resolved_table, resolved_key)
     except TaskFailed:
         existing = None  # a non-array entry is replaced wholesale
     if existing is None:
-        return _set_key_scanned(lines, headers, entries, table, key, value_text)
-    return _set_array_scanned(lines, headers, entries, table, key, items)
+        return _set_key_scanned(lines, headers, entries, resolved_table, resolved_key, value_text)
+    return _set_array_scanned(lines, headers, entries, resolved_table, resolved_key, items)
 
 
 def _quote_run(text: str, index: int) -> int:
@@ -398,7 +421,7 @@ def _scan(lines: list[str]) -> tuple[list[_Header], list[_Entry]]:
     """
     headers: list[_Header] = []
     entries: list[_Entry] = []
-    table: str | None = None
+    table: _KeyParts | None = None
     index = 0
     while index < len(lines):
         body = line_body(lines[index])
@@ -408,14 +431,14 @@ def _scan(lines: list[str]) -> tuple[list[_Header], list[_Entry]]:
             continue
         aot = _AOT_HEADER_RE.match(stripped)
         if aot is not None:
-            name = _join_dotted(aot.group("name"))
+            name = _parse_key_text(aot.group("name"))
             headers.append(_Header(index, name, is_array=True))
             table = name
             index += 1
             continue
         header = _TABLE_HEADER_RE.match(stripped)
         if header is not None:
-            name = _join_dotted(header.group("name"))
+            name = _parse_key_text(header.group("name"))
             headers.append(_Header(index, name, is_array=False))
             table = name
             index += 1
@@ -424,7 +447,7 @@ def _scan(lines: list[str]) -> tuple[list[_Header], list[_Entry]]:
         if key_match is None:
             index += 1
             continue
-        key = _join_dotted(key_match.group("key"))
+        key = _parse_key_text(key_match.group("key"))
         state = _ValueState(0, None)
         parts: list[str] = []
         start = index
@@ -439,17 +462,18 @@ def _scan(lines: list[str]) -> tuple[list[_Header], list[_Entry]]:
     return headers, entries
 
 
-def _find_entry(entries: list[_Entry], table: str | None, key: str) -> _Entry | None:
+def _find_entry(entries: list[_Entry], table: _KeyParts | None, key: _KeyParts) -> _Entry | None:
     """Return the first entry for ``table``/``key``."""
     return next((entry for entry in entries if entry.table == table and entry.key == key), None)
 
 
 def _scan_resolved(
     lines: list[str], table: str | None, key: str
-) -> tuple[list[_Header], list[_Entry], str | None, str]:
+) -> tuple[list[_Header], list[_Entry], _KeyParts | None, _KeyParts]:
     """Scan ``lines`` and resolve a dotted ``key`` against existing sub-table and dotted-key forms."""
     headers, entries = _scan(lines)
-    resolved_table, resolved_key = _resolve_target(headers, entries, table, key)
+    table_parts = None if table is None else _parse_key_text(table)
+    resolved_table, resolved_key = _resolve_target(headers, entries, table_parts, _parse_key_text(key))
     return headers, entries, resolved_table, resolved_key
 
 
@@ -458,7 +482,7 @@ def _entry_indices(entries: Iterable[_Entry]) -> set[int]:
     return {index for entry in entries for index in range(entry.line_index, entry.end)}
 
 
-def _table_span(lines: list[str], headers: list[_Header], table: str | None) -> tuple[int, int] | None:
+def _table_span(lines: list[str], headers: list[_Header], table: _KeyParts | None) -> tuple[int, int] | None:
     """Return the body span ``(start, end)`` of ``table``, or ``None``.
 
     ``table=None`` selects the preamble; an array-of-tables header raises.
@@ -471,7 +495,7 @@ def _table_span(lines: list[str], headers: list[_Header], table: str | None) -> 
         if candidate.name == table:
             if candidate.is_array:
                 raise TaskFailed(
-                    f"array-of-tables [[{table}]] cannot be edited line-based; "
+                    f"array-of-tables [[{_render_key(table)}]] cannot be edited line-based; "
                     "edit the file with the files module instead"
                 )
             header = candidate
@@ -482,7 +506,7 @@ def _table_span(lines: list[str], headers: list[_Header], table: str | None) -> 
 
 
 def _insert_block(
-    lines: list[str], span: tuple[int, int] | None, table: str | None, block: list[str], nl: str
+    lines: list[str], span: tuple[int, int] | None, table: _KeyParts | None, block: list[str], nl: str
 ) -> list[str]:
     """Insert ``block`` at the end of the table span, creating the table when missing."""
     new_lines = list(lines)
@@ -490,7 +514,7 @@ def _insert_block(
         if new_lines and not new_lines[-1].endswith("\n"):
             new_lines[-1] += nl
         if table is not None:
-            new_lines.append(f"[{table}]{nl}")
+            new_lines.append(f"[{_render_key(table)}]{nl}")
         new_lines.extend(block)
         return new_lines
     start, end = span
@@ -505,26 +529,27 @@ def _insert_block(
     return new_lines
 
 
-def _render_array_block(key: str, rendered_items: list[str], *, multiline: bool, nl: str) -> list[str]:
+def _render_array_block(key: _KeyParts, rendered_items: list[str], *, multiline: bool, nl: str) -> list[str]:
     """Render a ``key = [...]`` block, single-line or one item per line."""
+    rendered_key = _render_key(key)
     if not rendered_items:
-        return [f"{key} = []{nl}"]
+        return [f"{rendered_key} = []{nl}"]
     if not multiline:
-        return [f"{key} = [{', '.join(rendered_items)}]{nl}"]
-    block = [f"{key} = [{nl}"]
+        return [f"{rendered_key} = [{', '.join(rendered_items)}]{nl}"]
+    block = [f"{rendered_key} = [{nl}"]
     block.extend(f"    {item},{nl}" for item in rendered_items)
     block.append(f"]{nl}")
     return block
 
 
-def _parse_array(raw: str, key: str, table: str | None) -> list[str]:
+def _parse_array(raw: str, key: _KeyParts, table: _KeyParts | None) -> list[str]:
     """Parse a raw TOML value that must be an array of strings."""
     try:
         parsed = _parse_value(raw)
     except tomllib.TOMLDecodeError as exc:
-        raise TaskFailed(f"could not parse the value of {key!r} in table {table!r}: {exc}") from exc
+        raise TaskFailed(f"could not parse the value of {_where(key, table)}: {exc}") from exc
     if not isinstance(parsed, list) or not all(isinstance(item, str) for item in parsed):
-        raise TaskFailed(f"{key!r} in table {table!r} is not an array of strings")
+        raise TaskFailed(f"{_where(key, table)} is not an array of strings")
     return parsed
 
 
@@ -547,96 +572,85 @@ def _value_equals(entry: _Entry, value_text: str) -> bool:
 
 
 def _resolve_target(
-    headers: list[_Header], entries: list[_Entry], table: str | None, key: str
-) -> tuple[str | None, str]:
-    """Resolve a dotted ``key`` against existing sub-tables and dotted keys.
+    headers: list[_Header], entries: list[_Entry], table: _KeyParts | None, key: _KeyParts
+) -> tuple[_KeyParts | None, _KeyParts]:
+    """Resolve ``key`` components against existing sub-tables and dotted keys.
 
     For example, ``pip.no-cache`` in ``tool.uv`` targets an existing
     ``[tool.uv.pip]`` table when present.
     """
-    prefix = table.split(".") if table is not None else []
+    prefix = table if table is not None else ()
     names = {header.name for header in headers if not header.is_array}
-    parts = key.split(".")
-    for length in range(len(parts) - 1, 0, -1):
-        candidate = ".".join([*prefix, *parts[:length]])
+    for length in range(len(key) - 1, 0, -1):
+        candidate = (*prefix, *key[:length])
         if candidate in names:
-            return candidate, ".".join(parts[length:])
-    if table is not None:
-        table_key = ".".join(prefix)
-        if table_key not in names and any(
-            entry.table is None and (entry.key == table_key or entry.key.startswith(table_key + "."))
-            for entry in entries
-        ):
-            return None, ".".join([*prefix, *parts])
+            return candidate, key[length:]
+    if (
+        table is not None
+        and table not in names
+        and any(entry.table is None and entry.key[: len(table)] == table for entry in entries)
+    ):
+        return None, (*prefix, *key)
     return table, key
 
 
-def _checked_value(value_text: str, key: str) -> object:
+def _checked_value(value_text: str, key: _KeyParts) -> object:
     """Parse rendered ``value_text`` for post-edit validation."""
     try:
         return _parse_value(value_text)
     except tomllib.TOMLDecodeError as exc:
-        raise TaskFailed(f"invalid rendered value for {key!r}: {exc}") from exc
+        raise TaskFailed(f"invalid rendered value for {_render_key(key)!r}: {exc}") from exc
 
 
-def _validate_edit(new_lines: list[str], table: str | None, key: str, expected: object, *, present: bool) -> None:
+def _load_edit(new_lines: list[str], target: str) -> dict[str, Any]:
+    """Parse an edited document, raising ``TaskFailed`` when it is invalid TOML."""
+    try:
+        return tomllib.loads("".join(new_lines))
+    except tomllib.TOMLDecodeError as exc:
+        raise TaskFailed(f"refusing to write invalid TOML ({exc}): the edit target was {target}") from exc
+
+
+def _navigate(data: object, parts: _KeyParts) -> tuple[bool, object]:
+    """Walk ``parts`` through nested tables and return ``(found, node)``."""
+    node = data
+    for part in parts:
+        if not isinstance(node, dict) or part not in node:
+            return False, None
+        node = node[part]
+    return True, node
+
+
+def _where(key: _KeyParts, table: _KeyParts | None) -> str:
+    """Describe a key target for error messages."""
+    return f"{_render_key(key)!r} in table {_show_table(table)!r}"
+
+
+def _validate_edit(
+    new_lines: list[str], table: _KeyParts | None, key: _KeyParts, expected: object, *, present: bool
+) -> None:
     """Assert that an edited document parses and holds ``key`` as expected.
 
     A line-based edit that would produce invalid TOML raises instead of writing.
     """
-    text = "".join(new_lines)
-    try:
-        data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        raise TaskFailed(f"refusing to write invalid TOML ({exc}): the edit target was {table}.{key}") from exc
-    node: object = data
-    for part in [*(table.split(".") if table is not None else []), *key.split(".")]:
-        if not isinstance(node, dict) or part not in node:
-            if present:
-                raise TaskFailed(f"internal error: {key!r} is missing from the edited TOML at {table!r}")
-            return
-        node = node[part]
+    where = _where(key, table)
+    data = _load_edit(new_lines, f"{_show_table(table)}.{_render_key(key)}")
+    found, node = _navigate(data, (*(table if table is not None else ()), *key))
+    if not found:
+        if present:
+            raise TaskFailed(f"internal error: {where} is missing from the edited TOML")
+        return
     if not present:
-        raise TaskFailed(f"internal error: {key!r} is still present at {table!r} after removal")
+        raise TaskFailed(f"internal error: {where} is still present after removal")
     if type(node) is not type(expected) or node != expected:
-        raise TaskFailed(f"internal error: {key!r} at {table!r} was written as {node!r}, expected {expected!r}")
+        raise TaskFailed(f"internal error: {where} was written as {node!r}, expected {expected!r}")
 
 
-def _validate_table_absent(new_lines: list[str], table: str) -> None:
+def _validate_table_absent(new_lines: list[str], table: _KeyParts) -> None:
     """Assert that an edited document parses and no longer holds ``table``."""
-    text = "".join(new_lines)
-    try:
-        data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        raise TaskFailed(f"refusing to write invalid TOML ({exc}): the edit target was [{table}]") from exc
-    node: object = data
-    for part in table.split("."):
-        if not isinstance(node, dict) or part not in node:
-            return
-        node = node[part]
-    raise TaskFailed(f"internal error: table {table!r} is still present after removal")
-
-
-def _split_dotted(text: str) -> list[str]:
-    """Split a dotted key or table name on dots outside quotes."""
-    parts: list[str] = []
-    buffer: list[str] = []
-    quote: str | None = None
-    for char in text:
-        if quote is not None:
-            buffer.append(char)
-            if char == quote:
-                quote = None
-        elif char in "\"'":
-            quote = char
-            buffer.append(char)
-        elif char == ".":
-            parts.append("".join(buffer))
-            buffer = []
-        else:
-            buffer.append(char)
-    parts.append("".join(buffer))
-    return [_unquote_part(part.strip()) for part in parts]
+    data = _load_edit(new_lines, f"[{_render_key(table)}]")
+    found, _ = _navigate(data, table)
+    if found:
+        raise TaskFailed(f"internal error: table [{_render_key(table)}] is still present after removal")
 
 
 def _unquote_part(part: str) -> str:
@@ -652,6 +666,43 @@ def _unquote_part(part: str) -> str:
     return part
 
 
-def _join_dotted(text: str) -> str:
-    """Return the dotted name with each part unquoted, joined by dots."""
-    return ".".join(_split_dotted(text))
+def _parse_key_text(text: str) -> _KeyParts:
+    """Parse TOML key text into components.
+
+    Backslash escapes inside basic strings do not close the quote.
+    """
+    parts: list[str] = []
+    buffer: list[str] = []
+    quote: str | None = None
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote is not None:
+            buffer.append(char)
+            if quote == '"' and char == "\\" and index + 1 < len(text):
+                buffer.append(text[index + 1])
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+            buffer.append(char)
+        elif char == ".":
+            parts.append("".join(buffer))
+            buffer = []
+        else:
+            buffer.append(char)
+        index += 1
+    parts.append("".join(buffer))
+    return tuple(_unquote_part(part.strip()) for part in parts)
+
+
+def _render_key(parts: _KeyParts) -> str:
+    """Render key components as TOML key text, quoting parts that are not bare."""
+    return ".".join(part if _BARE_KEY_RE.fullmatch(part) else toml_string(part) for part in parts)
+
+
+def _show_table(table: _KeyParts | None) -> str | None:
+    """Render a table for messages, keeping ``None`` for the top level."""
+    return None if table is None else _render_key(table)

@@ -188,7 +188,7 @@ Set or remove one key in a TOML file, table by table.
 - `path` — file to edit.
 - `table=None` — target table as a dotted path (e.g. `tool.uv`); `None` edits
   the top-level keys before the first header.
-- `key` — a possibly dotted bare TOML key (e.g. `pip.no-cache`), resolving into
+- `key` — a possibly dotted TOML key (e.g. `pip.no-cache`), resolving into
   an existing sub-table (`[tool.uv.pip]`) when that header exists. Required
   with `state="present"`.
 - `value` — required with `state="present"`: a string, boolean, integer, float,

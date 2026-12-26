@@ -290,3 +290,146 @@ def test_remove_table_removes_header_span_and_dotted_declarations():
     new_lines = toml.remove_table(original, "tool.uv")
     assert new_lines == lines('[project]\nname = "demo"\n')
     assert tomllib.loads("".join(new_lines)) == {"project": {"name": "demo"}}
+
+
+def test_quoted_keys_with_dots_stay_distinct_from_dotted_keys():
+    # C11 regression: the literal key "a.b" and the dotted key a.b are different
+    original = lines('"a.b" = 1\n')
+    new_lines, action = toml.set_key(original, None, "a.b", "2")
+    assert action == "added"
+    assert new_lines == lines('"a.b" = 1\na.b = 2\n')
+    assert tomllib.loads("".join(new_lines)) == {"a.b": 1, "a": {"b": 2}}
+
+    # re-running converges on the dotted key and leaves the literal key alone
+    assert toml.set_key(new_lines, None, "a.b", "2") == (new_lines, "unchanged")
+
+    # removing the dotted key keeps the literal one
+    remaining = toml.remove_key(new_lines, None, "a.b")
+    assert remaining == lines('"a.b" = 1\n')
+    assert tomllib.loads("".join(remaining)) == {"a.b": 1}
+
+    # arrays follow the same component comparison
+    original = lines('"deps.x" = ["a"]\n')
+    assert toml.array_items(original, None, "deps.x") is None
+    new_lines, action = toml.set_array(original, None, "deps.x", ["b"])
+    assert action == "added"
+    assert tomllib.loads("".join(new_lines)) == {"deps.x": ["a"], "deps": {"x": ["b"]}}
+
+
+def test_quoted_table_names_stay_distinct_from_dotted_tables():
+    original = lines('["a.b"]\nx = 1\n[a.b]\ny = 2\n')
+    assert tomllib.loads("".join(original)) == {"a.b": {"x": 1}, "a": {"b": {"y": 2}}}
+
+    # setting a key in the dotted table does not touch the quoted table
+    new_lines, action = toml.set_key(original, "a.b", "z", "3")
+    assert action == "added"
+    assert new_lines == lines('["a.b"]\nx = 1\n[a.b]\ny = 2\nz = 3\n')
+
+    # removing the dotted table keeps the quoted one
+    remaining = toml.remove_table(original, "a.b")
+    assert remaining == lines('["a.b"]\nx = 1\n')
+    assert tomllib.loads("".join(remaining)) == {"a.b": {"x": 1}}
+
+
+def test_quoted_dotted_keys_do_not_declare_tables():
+    # a top-level literal "tool.uv" key must not count as a dotted declaration
+    original = lines('"tool.uv" = 1\ntool.uv.native-tls = true\n')
+    assert tomllib.loads("".join(original)) == {"tool.uv": 1, "tool": {"uv": {"native-tls": True}}}
+
+    new_lines = toml.remove_table(original, "tool.uv")
+    assert new_lines == lines('"tool.uv" = 1\n')
+
+    # a quoted sub-table does not capture dotted key targets either
+    original = lines('["tool.uv"]\nnative-tls = true\n')
+    new_lines, action = toml.set_key(original, "tool.uv", "index-url", '"https://x"')
+    assert action == "added"
+    assert new_lines == lines('["tool.uv"]\nnative-tls = true\n[tool.uv]\nindex-url = "https://x"\n')
+    assert toml.set_key(new_lines, "tool.uv", "index-url", '"https://x"') == (new_lines, "unchanged")
+
+
+def test_apply_toml_key_preserves_quoted_keys_with_dots(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('"a.b" = 1\n', encoding="utf-8")
+    ctx = make_context(tmp_path)
+
+    result = toml.apply_toml_key(ctx, path, table=None, key="a.b", value=2, sudo=False)
+    assert result.changed is True
+    assert path.read_text(encoding="utf-8") == '"a.b" = 1\na.b = 2\n'
+
+    result = toml.apply_toml_key(ctx, path, table=None, key="a.b", value=2, sudo=False)
+    assert result.changed is False
+    assert path.read_text(encoding="utf-8") == '"a.b" = 1\na.b = 2\n'
+
+    result = toml.apply_toml_key(ctx, path, table=None, key="a.b", value=None, sudo=False)
+    assert result.changed is True
+    assert path.read_text(encoding="utf-8") == '"a.b" = 1\n'
+
+
+def test_require_toml_key_normalizes_quoted_parts():
+    assert toml.require_toml_key("a.b") == "a.b"
+    assert toml.require_toml_key(" a . b ") == "a.b"
+    assert toml.require_toml_key('"a.b"') == '"a.b"'
+    assert toml.require_toml_key("'a.b'") == '"a.b"'  # literal quotes normalize to basic
+    assert toml.require_toml_key('"ab"') == "ab"  # bare-able parts render bare
+    assert toml.require_toml_key('a."b.c"') == 'a."b.c"'
+    assert toml.toml_key_parts('"a.b"') == ("a.b",)
+    assert toml.toml_key_parts('a."b.c"') == ("a", "b.c")
+
+    for bad in ('"unbalanced', "a b", "a..b"):
+        with pytest.raises(TaskFailed, match="not valid TOML key text"):
+            toml.require_toml_key(bad)
+    with pytest.raises(TaskFailed, match="must not contain control characters"):
+        toml.require_toml_key("a\x01b")
+    with pytest.raises(TaskFailed, match="must not be empty"):
+        toml.require_toml_key(" ")
+
+
+def test_quoted_key_with_escapes_round_trips():
+    key = '"a\\"b".c'
+    assert toml.toml_key_parts(key) == ('a"b', "c")
+    assert toml.require_toml_key(key) == key  # the canonical form is stable
+
+    original = lines('"a\\"b".c = 1\n')
+    new_lines, action = toml.set_key(original, None, key, "2")
+    assert action == "replaced"
+    assert new_lines == lines('"a\\"b".c = 2\n')
+    assert tomllib.loads("".join(new_lines)) == {'a"b': {"c": 2}}
+
+
+def test_editors_target_quoted_keys():
+    original = lines('"a.b" = 1\n')
+    new_lines, action = toml.set_key(original, None, '"a.b"', "2")
+    assert action == "replaced"
+    assert new_lines == lines('"a.b" = 2\n')
+    assert toml.set_key(new_lines, None, '"a.b"', "2") == (new_lines, "unchanged")
+
+    # the unquoted dotted spelling still targets the nested key, not the literal one
+    dotted, action = toml.set_key(original, None, "a.b", "2")
+    assert action == "added"
+    assert dotted == lines('"a.b" = 1\na.b = 2\n')
+
+    assert toml.remove_key(new_lines, None, '"a.b"') == []
+
+    original = lines('"deps.x" = ["a"]\n')
+    assert toml.array_items(original, None, '"deps.x"') == ["a"]
+    new_lines, action = toml.set_array(original, None, '"deps.x"', ["b"])
+    assert action == "replaced"
+    assert new_lines == lines('"deps.x" = ["b"]\n')
+
+
+def test_apply_toml_key_targets_quoted_keys(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('"a.b" = 1\n', encoding="utf-8")
+    ctx = make_context(tmp_path)
+
+    result = toml.apply_toml_key(ctx, path, table=None, key='"a.b"', value=2, sudo=False)
+    assert result.changed is True
+    assert path.read_text(encoding="utf-8") == '"a.b" = 2\n'
+
+    result = toml.apply_toml_key(ctx, path, table=None, key='"a.b"', value=2, sudo=False)
+    assert result.changed is False
+    assert path.read_text(encoding="utf-8") == '"a.b" = 2\n'
+
+    result = toml.apply_toml_key(ctx, path, table=None, key='"a.b"', value=None, sudo=False)
+    assert result.changed is True
+    assert path.read_text(encoding="utf-8") == ""
