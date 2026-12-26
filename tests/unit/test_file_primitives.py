@@ -90,6 +90,112 @@ def test_atomic_write_path_uses_callback_and_preserves_metadata(tmp_path):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
+def _seed_xattr(path: Path) -> None:
+    try:
+        os.setxattr(path, "user.kitup_test", b"preserve-me")
+    except OSError:
+        pytest.skip("filesystem does not support user extended attributes")
+
+
+def test_atomic_write_path_preserves_extended_attributes(tmp_path):
+    path = tmp_path / "file"
+    path.write_bytes(b"old\n")
+    _seed_xattr(path)
+
+    def writer(stream):
+        stream.write(b"new\n")
+
+    atomic_write_path(path, writer)
+
+    assert path.read_bytes() == b"new\n"
+    assert os.getxattr(path, "user.kitup_test") == b"preserve-me"
+
+
+def test_replace_path_preserves_extended_attributes(tmp_path):
+    source = tmp_path / "source"
+    source.write_bytes(b"new\n")
+    destination = tmp_path / "destination"
+    destination.write_bytes(b"old\n")
+    _seed_xattr(destination)
+
+    replace_path(source, destination)
+
+    assert destination.read_bytes() == b"new\n"
+    assert os.getxattr(destination, "user.kitup_test") == b"preserve-me"
+
+
+def test_atomic_write_path_raises_when_xattr_preservation_fails(tmp_path, monkeypatch):
+    path = tmp_path / "file"
+    path.write_bytes(b"old\n")
+    _seed_xattr(path)
+
+    def deny_setxattr(*args, **kwargs):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(os, "setxattr", deny_setxattr)
+    monkeypatch.setattr(os, "listxattr", lambda *args, **kwargs: ["user.kitup_test"])
+
+    def writer(stream):
+        stream.write(b"new\n")
+
+    with pytest.raises(PermissionError) as failure:
+        atomic_write_path(path, writer)
+
+    assert any("user.kitup_test" in note for note in failure.value.__notes__)
+    assert path.read_bytes() == b"old\n"
+    assert [entry.name for entry in tmp_path.iterdir()] == ["file"]
+
+
+def test_atomic_write_path_tolerates_filesystems_without_xattr_support(tmp_path, monkeypatch):
+    path = tmp_path / "file"
+    path.write_bytes(b"old\n")
+
+    def no_xattrs(*args, **kwargs):
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    monkeypatch.setattr(os, "listxattr", no_xattrs)
+
+    def writer(stream):
+        stream.write(b"new\n")
+
+    atomic_write_path(path, writer)
+
+    assert path.read_bytes() == b"new\n"
+
+
+def test_atomic_write_path_skips_attributes_the_destination_cannot_store(tmp_path, monkeypatch):
+    path = tmp_path / "file"
+    path.write_bytes(b"old\n")
+
+    def unsupported_setxattr(*args, **kwargs):
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    monkeypatch.setattr(os, "setxattr", unsupported_setxattr)
+    monkeypatch.setattr(os, "listxattr", lambda *args, **kwargs: ["security.selinux"])
+
+    def writer(stream):
+        stream.write(b"new\n")
+
+    atomic_write_path(path, writer)
+
+    assert path.read_bytes() == b"new\n"
+
+
+def test_atomic_write_path_gives_replaced_content_a_fresh_mtime(tmp_path):
+    path = tmp_path / "file"
+    path.write_bytes(b"old\n")
+    backdated = path.stat().st_mtime_ns - 10_000_000_000
+    os.utime(path, ns=(path.stat().st_atime_ns, backdated))
+
+    def writer(stream):
+        stream.write(b"new\n")
+
+    atomic_write_path(path, writer)
+
+    assert path.read_bytes() == b"new\n"
+    assert path.stat().st_mtime_ns != backdated
+
+
 def test_stage_path_writes_cleans_up_and_reports_errors(tmp_path):
     def writer(stream):
         stream.write(b"staged\n")

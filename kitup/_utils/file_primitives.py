@@ -206,8 +206,10 @@ def atomic_write_path(
 ) -> None:
     """Atomically replace a path using a callback that writes a binary stream.
 
-    Existing metadata is preserved unless overridden. The temporary file is
-    created beside the destination and replaced into place after ``writer``
+    Existing mode, ownership, and extended attributes are preserved unless
+    overridden; timestamps are not, so replaced content gets a fresh mtime.
+    Preservation failures raise rather than being ignored. The temporary file
+    is created beside the destination and replaced into place after ``writer``
     returns and the stream is flushed. ``info`` is an existing stat result for
     ``path`` when the caller already has one.
     """
@@ -236,7 +238,7 @@ def write_path(
     owner: str | int | None = None,
     group: str | int | None = None,
 ) -> None:
-    """Atomically write bytes, preserving metadata unless overridden."""
+    """Atomically write bytes, preserving mode, ownership, and extended attributes."""
 
     def write(stream: BinaryIO) -> None:
         stream.write(data)
@@ -313,8 +315,9 @@ def replace_path(
     """Atomically replace ``destination`` with ``source``.
 
     ``source`` must be on the same filesystem as ``destination``. Existing
-    destination metadata is preserved unless overridden. New destinations use
-    ``default_mode`` when no mode is given.
+    destination mode, ownership, and extended attributes are preserved unless
+    overridden; timestamps are not. New destinations use ``default_mode`` when
+    no mode is given.
     """
     source_info = stat_path(source)
     if source_info is None or source_info["is_symlink"] or not source_info["is_file"]:
@@ -327,6 +330,34 @@ def replace_path(
     os.replace(source, destination)
 
 
+def _copy_xattrs(source: str | os.PathLike[str], destination: str | os.PathLike[str]) -> None:
+    """Copy extended attributes from ``source`` to ``destination``.
+
+    Attributes the destination filesystem cannot store are skipped, and
+    filesystems without extended attribute support are tolerated entirely:
+    there is nothing to preserve. Any other failure raises, so a replacement
+    never silently drops security metadata such as SELinux contexts or ACLs
+    when the filesystem could have stored them.
+    """
+    try:
+        names = os.listxattr(source, follow_symlinks=False)
+    except OSError as exc:
+        if exc.errno in (errno.ENOTSUP, errno.ENODATA, errno.EINVAL):
+            return
+        raise
+    for name in names:
+        try:
+            value = os.getxattr(source, name, follow_symlinks=False)
+            os.setxattr(destination, name, value, follow_symlinks=False)
+        except OSError as exc:
+            if exc.errno == errno.ENOTSUP:
+                # The destination filesystem cannot store this attribute,
+                # so no preservable metadata was lost.
+                continue
+            exc.add_note(f"while preserving extended attribute {name!r}")
+            raise
+
+
 def _apply_replacement_metadata(
     path: str | os.PathLike[str],
     temp: str | os.PathLike[str],
@@ -336,8 +367,8 @@ def _apply_replacement_metadata(
     group: str | int | None,
 ) -> None:
     if info is not None and not info["is_symlink"]:
-        with contextlib.suppress(OSError):
-            shutil.copystat(path, temp, follow_symlinks=False)
+        # Copy extended attributes before chmod: setxattr fails on read-only files.
+        _copy_xattrs(path, temp)
         apply_metadata(temp, mode, owner, group, info, preserve=True)
         return
     apply_metadata(temp, mode, owner, group)
