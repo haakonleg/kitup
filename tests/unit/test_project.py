@@ -729,10 +729,92 @@ def test_external_bundle_modules_are_purged_between_project_loads(tmp_path):
 
     first = load_project(root, bundle_paths=[external])
     module_name = first.bundles[-1].tasks[0].func.__module__
-    assert module_name.startswith("_kitup_bundle_extra")
+    assert module_name.startswith("bundles.extra")
     old_module = sys.modules[module_name]
 
     second = load_project(root, bundle_paths=[external])
 
     assert sys.modules[module_name] is not old_module
     assert second.bundles[-1].tasks[0].func is not first.bundles[-1].tasks[0].func
+
+
+def test_bundle_imports_have_a_single_canonical_identity(tmp_path):
+    make_project(
+        tmp_path,
+        bundles={
+            "fonts": {
+                "main.py": "from kitup import bundle\n\nbundle('Fonts')\n",
+                "tasks.py": task_source("install_fonts"),
+            },
+            "gnome": {
+                "main.py": (
+                    "from kitup import bundle\nfrom bundles import fonts\nbundle('Gnome', depends_on=[fonts])\n"
+                ),
+                "tasks.py": task_source("configure_gnome"),
+            },
+        },
+    )
+
+    load_project(tmp_path)
+
+    assert "bundles.fonts.main" in sys.modules
+    assert not any(name.startswith("_kitup_bundle_") for name in sys.modules)
+
+
+def test_module_level_side_effects_run_once(tmp_path):
+    make_project(
+        tmp_path,
+        bundles={
+            "fonts": {
+                "main.py": (
+                    "from kitup import bundle\n\n"
+                    "import sys\n"
+                    "sys._bundle_import_count = getattr(sys, '_bundle_import_count', 0) + 1\n\n"
+                    "bundle('Fonts')\n"
+                ),
+                "tasks.py": task_source("install_fonts"),
+            },
+            "gnome": {
+                "main.py": (
+                    "from kitup import bundle\nfrom bundles import fonts\nbundle('Gnome', depends_on=[fonts])\n"
+                ),
+                "tasks.py": task_source("configure_gnome"),
+            },
+        },
+    )
+
+    load_project(tmp_path)
+
+    assert sys._bundle_import_count == 1
+    del sys._bundle_import_count
+
+
+def test_bundles_are_purged_between_project_loads(tmp_path):
+    first_root = make_project(
+        tmp_path / "first",
+        bundles={
+            "base": {
+                "main.py": "from kitup import bundle\n\nbundle('First Base')\n",
+                "tasks.py": task_source("first_task"),
+            },
+        },
+    )
+    second_root = make_project(
+        tmp_path / "second",
+        bundles={
+            "base": {
+                "main.py": "from kitup import bundle\n\nbundle('Second Base')\n",
+                "tasks.py": task_source("second_task"),
+            },
+        },
+    )
+
+    load_project(first_root)
+    first_module = sys.modules["bundles.base.main"]
+    assert first_module.__kitup_bundle__.name == "First Base"
+
+    load_project(second_root)
+    second_module = sys.modules["bundles.base.main"]
+    assert second_module is not first_module
+    assert second_module.__kitup_bundle__.name == "Second Base"
+    assert str(second_module.__file__).startswith(str(second_root))

@@ -31,11 +31,11 @@ MODULES_DIR: Final = "modules"
 VARS_DIR: Final = "vars"
 PRESETS_DIR: Final = "presets"
 
-_PROJECT_MODULES: Final = frozenset({"modules", "vars"})
+_PROJECT_MODULES: Final = frozenset({"modules", "vars", "bundles"})
 _PROJECT_MODULE_PREFIXES: Final = (
     "modules.",
     "vars.",
-    "_kitup_bundle_",
+    "bundles.",
     "_kitup_task_",
     "_kitup_var_",
 )
@@ -115,6 +115,8 @@ def load_project(
     with on_project_path(project_root):
         if module_roots:
             _install_modules_package(project_root, module_roots)
+        if bundle_roots:
+            _install_bundles_package(project_root, bundle_roots)
         bundles = _load_bundles(bundle_dirs)
     return Project(
         root=project_root,
@@ -348,16 +350,13 @@ def _load_bundles(bundle_dirs: Sequence[Path]) -> tuple[Bundle, ...]:
     loaded: list[tuple[int | None, Bundle]] = []
     for folder in bundle_dirs:
         bundle_id = _require_bundle_id(folder.name)
-        package = f"_kitup_bundle_{folder.name}"
-        _synthetic_package(package, (folder,))
         try:
-            module = _import_bundle_main(folder, package=package)
+            bundle = _load_bundle(folder, bundle_id=bundle_id)
         except KitupError:
             raise
         except Exception as exc:
             raise ProjectError(f"failed to import bundle {folder.name!r}: {exc}") from exc
 
-        bundle = _bundle_from_main(module, folder, package=package, bundle_id=bundle_id)
         var_paths = _discover_bundle_var_paths(bundle, folder, bundle_id=bundle_id)
         bundle._finalize(
             id=bundle_id,
@@ -371,20 +370,20 @@ def _load_bundles(bundle_dirs: Sequence[Path]) -> tuple[Bundle, ...]:
     return tuple(bundle for _, bundle in loaded)
 
 
-def _import_bundle_main(folder: Path, *, package: str) -> ModuleType | None:
-    """Import a bundle's optional ``main.py`` entry point."""
-    if not (folder / MAIN_FILE).is_file():
-        return None
-    return importlib.import_module(f"{package}.{MAIN_STEM}")
+def _load_bundle(folder: Path, *, bundle_id: str) -> Bundle:
+    """Import a bundle's ``main.py`` and return its declared or synthesized Bundle."""
+    package = f"{BUNDLES_DIR}.{folder.name}"
+    _synthetic_package(package, (folder,))
+    module: ModuleType | None = None
+    if (folder / MAIN_FILE).is_file():
+        module = importlib.import_module(f"{package}.{MAIN_STEM}")
 
-
-def _bundle_from_main(module: ModuleType | None, folder: Path, *, package: str, bundle_id: str) -> Bundle:
-    """Return the bundle declared in ``main.py`` or synthesize one from its tasks and task modules."""
     bundle = getattr(module, "__kitup_bundle__", None) if module is not None else None
     if bundle is not None:
         if isinstance(bundle, Bundle):
             return bundle
         raise ProjectError(f"bundle {bundle_id!r} has a non-Bundle __kitup_bundle__")
+
     created = Bundle(path=folder, modules=discover_task_modules(package, folder))
     if module is not None:
         created._adopt_module(module, require_tasks=False)
@@ -432,6 +431,13 @@ def _install_modules_package(root: Path, extra_roots: Sequence[Path]) -> None:
     else:
         package = _synthetic_package(MODULES_DIR, roots)
     _extend_package_path(package, roots)
+
+
+def _install_bundles_package(root: Path, extra_roots: Sequence[Path]) -> None:
+    """Make all bundle directories importable as ``bundles.<folder>``."""
+    roots = [path for path in (root / BUNDLES_DIR, *extra_roots) if path.is_dir()]
+    if roots:
+        _synthetic_package(BUNDLES_DIR, roots)
 
 
 def _extend_package_path(package: ModuleType, roots: Sequence[Path]) -> None:
