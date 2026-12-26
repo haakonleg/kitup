@@ -11,7 +11,6 @@ from typing import Any, Final
 from . import PACKAGE_NAME, __version__
 from ._utils.importer import configure_pycache
 from ._utils.paths import expand_path
-from ._utils.security import disable_same_uid_ptrace
 from ._utils.validation import split_tags
 from .args import Args, Command, Option, Parser
 from .commands import CommandRunner
@@ -284,7 +283,6 @@ def _examples(*lines: str) -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command-line interface and return an exit code."""
-    disable_same_uid_ptrace()
     output = Output()
     arguments = list(sys.argv[1:] if argv is None else argv)
 
