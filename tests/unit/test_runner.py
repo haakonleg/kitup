@@ -1,5 +1,6 @@
 from kitup import condition
 from kitup import vars as ambient_vars
+from kitup._utils.importer import load_task_module
 from kitup.context import current_context, memo
 from kitup.errors import PrivilegeError, TaskFailed
 from kitup.modules import command
@@ -9,7 +10,7 @@ from kitup.results import Status
 from kitup.runner import Runner
 from kitup.variables import Vars
 
-from .helpers import FakeCommandRunner, FakeSudo, add_task, make_context, plain_output, response
+from .helpers import FakeCommandRunner, FakeSudo, add_task, make_context, plain_output, response, write_source
 
 
 def run_plan(
@@ -1246,3 +1247,115 @@ def test_dry_run_evaluates_when_conditions(tmp_path):
     assert code == 0
     assert calls == []
     assert stored_result(context, bundle.tasks[0]).status is Status.SKIPPED
+
+
+def test_shared_condition_is_evaluated_per_bundle(tmp_path):
+    """A Condition shared across bundles is evaluated against each bundle's vars."""
+    calls = []
+    base = Bundle("base")
+    other = Bundle("other")
+
+    @condition("feature disabled")
+    def feature_enabled() -> bool:
+        calls.append("probe")
+        return ambient_vars.FEATURE
+
+    add_task(base, lambda: calls.append("base"), when=feature_enabled)
+    add_task(other, lambda: calls.append("other"), when=feature_enabled)
+
+    code, _, context = run_plan(
+        tmp_path,
+        [base, other],
+        vars=Vars(FEATURE=False),
+        bundle_vars={base: Vars(FEATURE=True), other: Vars(FEATURE=False)},
+    )
+
+    assert code == 0
+    assert calls == ["probe", "base", "probe"]
+    assert stored_result(context, base.tasks[0]).status is Status.OK
+    skipped = stored_result(context, other.tasks[0])
+    assert skipped.status is Status.SKIPPED
+    assert skipped.detail == "feature disabled"
+
+
+def test_shared_task_module_condition_is_evaluated_per_bundle(tmp_path):
+    """A task module adopted by two bundles shares its TaskSpec and Condition;
+    each bundle must still evaluate the condition against its own vars."""
+    module_path = tmp_path / "shared.py"
+    write_source(
+        module_path,
+        """
+from kitup import task, vars
+from kitup.registry import condition
+
+calls = []
+
+@condition("feature disabled")
+def feature_enabled():
+    calls.append("probe")
+    return vars.FEATURE
+
+@task(when=feature_enabled)
+def shared():
+    calls.append("shared")
+""",
+    )
+    module = load_task_module(module_path)
+    base = Bundle("base", modules=[module])
+    other = Bundle("other", modules=[module])
+    assert base.tasks[0].spec is other.tasks[0].spec
+
+    code, _, context = run_plan(
+        tmp_path,
+        [base, other],
+        vars=Vars(FEATURE=False),
+        bundle_vars={base: Vars(FEATURE=True), other: Vars(FEATURE=False)},
+    )
+
+    assert code == 0
+    assert module.calls == ["probe", "shared", "probe"]
+    assert stored_result(context, base.tasks[0]).status is Status.OK
+    assert stored_result(context, other.tasks[0]).status is Status.SKIPPED
+
+
+def test_shared_side_effect_condition_is_evaluated_per_bundle(tmp_path):
+    """A SideEffect shared across bundles evaluates its when condition against
+    the registering bundle's vars."""
+    calls = []
+
+    @condition("feature disabled")
+    def feature_enabled() -> bool:
+        return ambient_vars.FEATURE
+
+    def configure() -> None:
+        calls.append("effect")
+
+    effect = side_effect("Configure", when=feature_enabled)(configure)
+    base = Bundle("base")
+    other = Bundle("other")
+
+    def make_install(label: str):
+        def install() -> None:
+            ctx = current_context()
+            calls.append(label)
+            ctx.changed(summary="+pkg")
+            ctx.side_effect(effect)
+
+        return install
+
+    add_task(base, make_install("base"))
+    add_task(other, make_install("other"))
+
+    code, _, context = run_plan(
+        tmp_path,
+        [base, other],
+        vars=Vars(FEATURE=False),
+        bundle_vars={base: Vars(FEATURE=True), other: Vars(FEATURE=False)},
+    )
+
+    assert code == 0
+    assert calls == ["base", "effect", "other"]
+    assert context.run_state.bundles["base"].results["base.configure"].status is Status.OK
+    skipped = context.run_state.bundles["other"].results["other.configure"]
+    assert skipped.status is Status.SKIPPED
+    assert skipped.detail == "feature disabled"

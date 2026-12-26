@@ -170,8 +170,10 @@ class Runner:
         """Evaluate a ``when`` condition and return its result and skip message."""
         target = inspect.unwrap(when)
         if isinstance(target, Condition):
-            # Key by predicate identity so wrappers around the same predicate share one result.
-            return self.context.memo(f"when:{id(target.predicate)}", target), target.message
+            # Key by predicate and bundle identity: ctx.vars is bundle-scoped,
+            # so wrappers around the same predicate share one result per bundle.
+            bundle_id = self.context.bundle.id
+            return self.context.memo(f"when:{id(target.predicate)}:{bundle_id}", target), target.message
         return when(), ""
 
     def _run_task(self, task: Task, *, is_side_effect: bool = False) -> TaskResult:

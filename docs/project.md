@@ -227,7 +227,7 @@ def install_optional_tools() -> None: ...
 def configure_optional_tools() -> None: ...
 ```
 
-`@condition` predicates are memoized once per run.
+`@condition` predicates are memoized once per run, per bundle.
 
 Use a plain `@task` for tasks declared inline in `main.py`, with or without a
 `bundle()` call, or `@bundle.task` with the bundle returned by `bundle()`. Both

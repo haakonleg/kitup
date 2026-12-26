@@ -40,8 +40,9 @@ class Condition:
     """A ``when`` predicate with an optional skip message.
 
     Create one with :func:`condition` or construct it directly. As a ``when``
-    condition, the predicate is memoized once per run. The message is reported
-    when the predicate returns false; bare predicates skip silently.
+    condition, the predicate is memoized once per run for each bundle that
+    references it. The message is reported when the predicate returns false;
+    bare predicates skip silently.
     """
 
     predicate: Callable[[], bool]
@@ -606,8 +607,8 @@ def condition(message: str = "") -> Callable[[Callable[[], bool]], Condition]:
 
     Use it on a zero-argument predicate passed to ``when=``; when the predicate
     returns false, the message is reported as the skip reason. The predicate is
-    memoized once per run. Predicates without a ``Condition`` wrapper are
-    evaluated directly and skip silently.
+    memoized once per run for each bundle that references it. Predicates without
+    a ``Condition`` wrapper are evaluated directly and skip silently.
     """
     if not isinstance(message, str):
         raise BundleError("condition message must be a string")
