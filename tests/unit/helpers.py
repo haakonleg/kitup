@@ -1,12 +1,16 @@
 """Shared test doubles and builders."""
 
 import http.server
+import importlib
 import subprocess
+import sys
 import threading
+import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from io import StringIO
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Final
 
 from kitup.commands import CommandRunner, raise_for_status
@@ -15,7 +19,69 @@ from kitup.output import Output
 from kitup.project import Project
 from kitup.registry import Bundle
 from kitup.results import CallResult
+from kitup.session import Session
 from kitup.variables import Vars
+
+# Names of arbitrary package trees imported by tests, cleaned up by the
+# conftest cleanup_trees fixture after each test.
+_imported_trees: list[str] = []
+
+
+def make_session(*, no_pycache: bool = True) -> Session:
+    """Return a Session with pycache disabled by default for tests."""
+    return Session(no_pycache=no_pycache)
+
+
+def load_project(root: Any, **kwargs: Any) -> Project:
+    """Load a project in a temporary session, returning the Project.
+
+    The session closes when this returns; tests that access ``sys.modules``,
+    call ``load_vars``, or run tasks needing action inference must open a
+    session explicitly with ``make_session()`` instead.
+    """
+    with make_session() as session:
+        return session.load_project(root, **kwargs)
+
+
+def load_project_modules(root: Any, **kwargs: Any) -> Project:
+    """Load project modules in a temporary session, returning the Project."""
+    with make_session() as session:
+        return session.load_project_modules(root, **kwargs)
+
+
+def import_tree(
+    tmp_path: Path,
+    files: dict[str, str],
+    *,
+    entry: str | None = None,
+    name: str | None = None,
+) -> tuple[str, ModuleType]:
+    """Write a unique package tree under ``tmp_path`` and import it.
+
+    Returns the tree name and the imported module. The tree is registered for
+    cleanup by the conftest ``cleanup_trees`` fixture.
+    """
+    name = name or f"pkg_{uuid.uuid4().hex}"
+    for relative, text in files.items():
+        write_source(tmp_path / name / relative, text)
+    path_entry = str(tmp_path)
+    sys.path.insert(0, path_entry)
+    try:
+        importlib.invalidate_caches()
+        module = importlib.import_module(name if entry is None else f"{name}.{entry}")
+    finally:
+        sys.path.remove(path_entry)
+    _imported_trees.append(name)
+    return name, module
+
+
+def cleanup_imported_trees() -> None:
+    """Remove all registered import trees from ``sys.modules``."""
+    for name in _imported_trees:
+        for mod_name in tuple(sys.modules):
+            if mod_name == name or mod_name.startswith(f"{name}."):
+                sys.modules.pop(mod_name, None)
+    _imported_trees.clear()
 
 
 def call_data(result: CallResult) -> dict[str, Any]:

@@ -1,10 +1,15 @@
-"""Project layout discovery for bundles, variables, and preset files."""
+"""Project layout discovery for bundles, variables, and preset files.
+
+Loading orchestration lives in private helpers delegated to by
+:class:`kitup.session.Session`, which owns the import lifecycle (active
+importer, ``sys.path`` entry, owned-name cleanup). The public surface here is
+filesystem discovery and the :class:`Project` dataclass.
+"""
 
 import importlib
 import keyword
 import sys
-from collections.abc import Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -19,7 +24,6 @@ from .registry import (
     Bundle,
     Module,
     discover_task_modules,
-    forget_module_prefix,
     module_of,
     parse_bundle_folder,
     registered_modules,
@@ -30,15 +34,6 @@ FILES_DIR: Final = "files"
 MODULES_DIR: Final = "modules"
 VARS_DIR: Final = "vars"
 PRESETS_DIR: Final = "presets"
-
-_PROJECT_MODULES: Final = frozenset({"modules", "vars", "bundles"})
-_PROJECT_MODULE_PREFIXES: Final = (
-    "modules.",
-    "vars.",
-    "bundles.",
-    "_kitup_task_",
-    "_kitup_var_",
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,27 +56,19 @@ class Project:
     module_roots: tuple[Path, ...] = ()
 
 
-@contextmanager
-def on_project_path(root: str | Path) -> Iterator[None]:
-    """Temporarily make a project root importable as ``sys.path[0]``.
-
-    Project bytecode caches are redirected (or disabled) for the duration, so
-    importing project code never creates ``__pycache__`` folders in the project.
-    """
-    path = str(expand_path(root, error=ProjectError, resolve=True))
-    old_path = list(sys.path)
-    sys.path.insert(0, path)
-    importlib.invalidate_caches()
-    try:
-        with project_bytecode_cache():
-            yield
-    finally:
-        sys.path[:] = old_path
-        importlib.invalidate_caches()
+def resolve_project_root(root: str | Path | None) -> Path:
+    """Resolve and validate a project root, expanding ``~`` and resolving symlinks."""
+    project_root = Path.cwd() if root is None else Path(root)
+    project_root = expand_path(project_root, error=ProjectError, resolve=True)
+    if not project_root.exists():
+        raise ProjectError(f"project not found: {project_root} (run 'kitup init {project_root}' to create one)")
+    if not project_root.is_dir():
+        raise ProjectError(f"project root is not a directory: {project_root}")
+    return project_root
 
 
-def load_project(
-    root: str | Path | None = None,
+def _load_project(
+    project_root: Path,
     *,
     preset_paths: Sequence[Path] = (),
     bundle_paths: Sequence[str | Path] = (),
@@ -89,9 +76,11 @@ def load_project(
     modules_paths: Sequence[str | Path] = (),
     extra_var_paths: Sequence[str | Path] = (),
 ) -> Project:
-    """Discover a project rooted at ``root`` (default: the current directory)."""
-    project_root = _resolve_project_root(root)
+    """Discover and load a project rooted at an already-resolved ``project_root``.
 
+    The caller (``Session``) has already inserted the root at ``sys.path[0]``
+    and activated the importer.
+    """
     bundle_roots = _resolve_roots(project_root, bundle_paths)
     files_roots = _resolve_roots(project_root, files_paths)
     module_roots = _resolve_roots(project_root, modules_paths)
@@ -112,7 +101,7 @@ def load_project(
     var_paths = (*discover_var_paths(project_root), *resolved_var_paths)
     _reject_duplicate_ids(var_paths, label="var")
     discovered_module_paths = _discover_project_modules(project_root, module_roots)
-    with on_project_path(project_root):
+    with project_bytecode_cache():
         if module_roots:
             _install_modules_package(project_root, module_roots)
         if bundle_roots:
@@ -130,25 +119,24 @@ def load_project(
     )
 
 
-def load_project_modules(
-    root: str | Path | None = None,
+def _load_project_modules(
+    project_root: Path,
     *,
     modules_paths: Sequence[str | Path] = (),
 ) -> Project:
     """Discover a project's root and custom module paths without loading bundles."""
-    project_root = _resolve_project_root(root)
     module_roots = _resolve_roots(project_root, modules_paths)
     _reject_shadowing_file(project_root, MODULES_DIR, label="modules")
     discovered_module_paths = _discover_project_modules(project_root, module_roots)
     return Project(root=project_root, module_roots=module_roots, module_paths=discovered_module_paths)
 
 
-def discover_custom_modules(project: Project) -> tuple[Module, ...]:
+def _discover_custom_modules(project: Project) -> tuple[Module, ...]:
     """Import the project's custom modules and return their registrations.
 
     A module that does not call ``module(...)`` raises ``ProjectError``.
     """
-    with on_project_path(project.root):
+    with project_bytecode_cache():
         if project.module_roots:
             _install_modules_package(project.root, project.module_roots)
         for path in project.module_paths:
@@ -247,16 +235,6 @@ def resolve_preset(root: str | Path, value: str | Path) -> Path:
     return Path(root) / PRESETS_DIR / path
 
 
-def _resolve_project_root(root: str | Path | None) -> Path:
-    project_root = Path.cwd() if root is None else Path(root)
-    project_root = expand_path(project_root, error=ProjectError, resolve=True)
-    if not project_root.exists():
-        raise ProjectError(f"project not found: {project_root} (run 'kitup init {project_root}' to create one)")
-    if not project_root.is_dir():
-        raise ProjectError(f"project root is not a directory: {project_root}")
-    return project_root
-
-
 def _reject_shadowing_file(root: Path, directory: str, *, label: str) -> None:
     """Reject a ``<name>.py`` file that shadows the ``<name>/`` directory."""
     if (root / directory).is_dir() and (root / f"{directory}.py").is_file():
@@ -338,10 +316,9 @@ def _reject_duplicate_ids(paths: Sequence[Path], *, label: str) -> None:
 
 
 def _discover_project_modules(project_root: Path, module_roots: Sequence[Path]) -> tuple[Path, ...]:
-    """Discover custom modules, reject duplicate ids, and reset cached imports."""
+    """Discover custom modules and reject duplicate ids."""
     paths = discover_module_paths(project_root, extra_roots=module_roots)
     _reject_duplicate_ids(paths, label="module")
-    _purge_project_modules()
     return paths
 
 
@@ -452,14 +429,6 @@ def _extend_package_path(package: ModuleType, roots: Sequence[Path]) -> None:
 
 def _ignored(name: str) -> bool:
     return name.startswith(("_", "."))
-
-
-def _purge_project_modules() -> None:
-    """Drop cached modules that could come from another project root."""
-    for name in tuple(sys.modules):
-        if name in _PROJECT_MODULES or name.startswith(_PROJECT_MODULE_PREFIXES):
-            sys.modules.pop(name, None)
-    forget_module_prefix(MODULES_DIR)
 
 
 def _require_identifier(value: str, label: str) -> None:

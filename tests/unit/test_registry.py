@@ -14,7 +14,6 @@ from kitup.registry import (
     bundle_of,
     condition,
     discover_task_modules,
-    forget_module_prefix,
     module,
     module_of,
     registered_modules,
@@ -24,20 +23,13 @@ from kitup.registry import (
 from kitup.registry import bundle as define_bundle
 
 from ..helpers import write
+from .helpers import import_tree, make_session
 
 
 def import_package(
     tmp_path: Path, files: dict[str, str], *, entry: str | None = None, name: str | None = None
 ) -> tuple[str, object]:
-    name = name or f"pkg_{uuid.uuid4().hex}"
-    for relative, text in files.items():
-        write(tmp_path / name / relative, text)
-    sys.path.insert(0, str(tmp_path))
-    try:
-        importlib.invalidate_caches()
-        module = importlib.import_module(name if entry is None else f"{name}.{entry}")
-    finally:
-        sys.path.remove(str(tmp_path))
+    name, module = import_tree(tmp_path, files, entry=entry, name=name)
     return name, module
 
 
@@ -125,16 +117,17 @@ def test_modules_validation_and_path_requirements(tmp_path):
     write(bundle_dir / "__init__.py", "")
     write(bundle_dir / "main.py", "")
 
-    with pytest.raises(BundleError, match="task module not found"):
-        Bundle("Base", path=bundle_dir, modules=["missing.py"])
-    with pytest.raises(BundleError, match="task module is not a file"):
-        Bundle("Base", path=bundle_dir, modules=["tasks.py"])
-    with pytest.raises(BundleError, match=r"must end in \.py"):
-        Bundle("Base", path=bundle_dir, modules=["notes.txt"])
-    with pytest.raises(BundleError, match=r"must not be __init__\.py"):
-        Bundle("Base", path=bundle_dir, modules=["__init__.py"])
-    with pytest.raises(BundleError, match=r"must not be main\.py"):
-        Bundle("Base", path=bundle_dir, modules=["main.py"])
+    with make_session():
+        with pytest.raises(BundleError, match="task module not found"):
+            Bundle("Base", path=bundle_dir, modules=["missing.py"])
+        with pytest.raises(BundleError, match="task module is not a file"):
+            Bundle("Base", path=bundle_dir, modules=["tasks.py"])
+        with pytest.raises(BundleError, match=r"must end in \.py"):
+            Bundle("Base", path=bundle_dir, modules=["notes.txt"])
+        with pytest.raises(BundleError, match=r"must not be __init__\.py"):
+            Bundle("Base", path=bundle_dir, modules=["__init__.py"])
+        with pytest.raises(BundleError, match=r"must not be main\.py"):
+            Bundle("Base", path=bundle_dir, modules=["main.py"])
 
 
 def test_duplicate_task_module_paths_are_rejected(tmp_path):
@@ -143,7 +136,7 @@ def test_duplicate_task_module_paths_are_rejected(tmp_path):
         "from kitup import task\n\n@task\ndef install():\n    pass\n",
     )
 
-    with pytest.raises(BundleError, match="duplicate task module path"):
+    with make_session(), pytest.raises(BundleError, match="duplicate task module path"):
         Bundle("Base", modules=[tmp_path / "tasks.py", tmp_path / "tasks.py"])
 
 
@@ -160,11 +153,12 @@ def test_modules_accept_relative_and_absolute_paths(tmp_path):
         """,
     )
 
-    relative = Bundle("Relative", path=bundle_dir, modules=["tasks.py"])
-    absolute = Bundle("Absolute", modules=[bundle_dir / "tasks.py"])
+    with make_session():
+        relative = Bundle("Relative", path=bundle_dir, modules=["tasks.py"])
+        absolute = Bundle("Absolute", modules=[bundle_dir / "tasks.py"])
 
-    for bundle in (relative, absolute):
-        assert [registered.func.__name__ for registered in bundle.tasks] == ["install"]
+        for bundle in (relative, absolute):
+            assert [registered.func.__name__ for registered in bundle.tasks] == ["install"]
 
 
 def test_discovered_module_without_tasks_is_an_error(tmp_path):
@@ -637,7 +631,8 @@ def test_module_registry_lifecycle(tmp_path):
     assert registered.name == "second"
     assert action_prefix(f"{replaced_name}.tool") == "second"
 
-    forget_module_prefix(replaced_name)
+    # Derived registry: popping the stamped module from sys.modules unregisters it.
+    sys.modules.pop(f"{replaced_name}.tool", None)
 
     assert action_prefix(f"{replaced_name}.tool") is None
     assert registered_modules(replaced_name) == ()

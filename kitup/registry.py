@@ -136,12 +136,6 @@ class Module:
     description: str = ""
 
 
-# Registered modules keyed by the dotted Python module that declared them.
-# ``module()`` records an entry at import time; ``ctx.changed`` consults the
-# registry to infer ``"<module>.<method>"`` and the CLI lists its contents.
-_MODULES: dict[str, Module] = {}
-
-
 class Bundle:
     """A bundle and the tasks it owns.
 
@@ -477,27 +471,37 @@ def module(name: str, description: str = "") -> Module:
         module_name=module_name,
         description=description,
     )
-    _MODULES[module_name] = registered
     caller[_MODULE_ATTR] = registered
     return registered
 
 
+def _stamp(value: ModuleType) -> Module | None:
+    """Read the registration stamp from a module's namespace.
+
+    Dict access never invokes PEP 562 module ``__getattr__``.
+    """
+    registered = vars(value).get(_MODULE_ATTR)
+    return registered if isinstance(registered, Module) else None
+
+
 def module_of(value: ModuleType) -> Module | None:
     """Return the module registered on a Python module, if any."""
-    registered = getattr(value, _MODULE_ATTR, None)
-    return registered if isinstance(registered, Module) else None
+    return _stamp(value)
 
 
 def registered_modules(prefix: str | None = None) -> tuple[Module, ...]:
     """Return registered modules sorted by action prefix.
 
     Pass ``prefix`` to keep only modules declared by that dotted module or its
-    submodules.
+    submodules. Registrations are derived from ``sys.modules``: a module that
+    leaves ``sys.modules`` loses its registration automatically.
     """
     entries = [
-        entry
-        for entry in _MODULES.values()
-        if prefix is None or entry.module_name == prefix or entry.module_name.startswith(f"{prefix}.")
+        stamp
+        for name, candidate in sys.modules.items()
+        if (stamp := _stamp(candidate)) is not None
+        and stamp.module_name == name
+        and (prefix is None or name == prefix or name.startswith(f"{prefix}."))
     ]
     return tuple(sorted(entries, key=lambda entry: entry.name))
 
@@ -510,18 +514,13 @@ def action_prefix(module_name: str) -> str | None:
     """
     name = module_name
     while name:
-        registered = _MODULES.get(name)
-        if registered is not None:
-            return registered.name
+        candidate = sys.modules.get(name)
+        if candidate is not None:
+            registered = _stamp(candidate)
+            if registered is not None:
+                return registered.name
         name = name.rpartition(".")[0]
     return None
-
-
-def forget_module_prefix(prefix: str) -> None:
-    """Drop registered modules under a dotted module name."""
-    for module_name in tuple(_MODULES):
-        if module_name == prefix or module_name.startswith(f"{prefix}."):
-            del _MODULES[module_name]
 
 
 def discover_task_modules(package: str, folder: Path) -> tuple[ModuleType, ...]:

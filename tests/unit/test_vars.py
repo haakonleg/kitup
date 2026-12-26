@@ -4,9 +4,24 @@ import pytest
 
 from kitup.errors import VarsError
 from kitup.registry import Bundle
-from kitup.variables import Vars, filter_var_paths, load_bundle_vars, load_vars
+from kitup.variables import Vars, filter_var_paths
+from kitup.variables import load_bundle_vars as _load_bundle_vars
+from kitup.variables import load_vars as _load_vars
 
 from ..helpers import write
+from .helpers import make_session
+
+
+def load_vars(paths):
+    """Load vars within a temporary session."""
+    with make_session():
+        return _load_vars(paths)
+
+
+def load_bundle_vars(values, bundles):
+    """Load bundle vars within a temporary session."""
+    with make_session():
+        return _load_bundle_vars(values, bundles)
 
 
 def test_path_sources_merge_in_order(tmp_path):

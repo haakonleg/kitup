@@ -10,7 +10,16 @@ from kitup.results import Status
 from kitup.runner import Runner
 from kitup.variables import Vars
 
-from .helpers import FakeCommandRunner, FakeSudo, add_task, make_context, plain_output, response, write_source
+from .helpers import (
+    FakeCommandRunner,
+    FakeSudo,
+    add_task,
+    make_context,
+    make_session,
+    plain_output,
+    response,
+    write_source,
+)
 
 
 def run_plan(
@@ -1300,22 +1309,23 @@ def shared():
     calls.append("shared")
 """,
     )
-    module = load_task_module(module_path)
-    base = Bundle("base", modules=[module])
-    other = Bundle("other", modules=[module])
-    assert base.tasks[0].spec is other.tasks[0].spec
+    with make_session():
+        module = load_task_module(module_path)
+        base = Bundle("base", modules=[module])
+        other = Bundle("other", modules=[module])
+        assert base.tasks[0].spec is other.tasks[0].spec
 
-    code, _, context = run_plan(
-        tmp_path,
-        [base, other],
-        vars=Vars(FEATURE=False),
-        bundle_vars={base: Vars(FEATURE=True), other: Vars(FEATURE=False)},
-    )
+        code, _, context = run_plan(
+            tmp_path,
+            [base, other],
+            vars=Vars(FEATURE=False),
+            bundle_vars={base: Vars(FEATURE=True), other: Vars(FEATURE=False)},
+        )
 
-    assert code == 0
-    assert module.calls == ["probe", "shared", "probe"]
-    assert stored_result(context, base.tasks[0]).status is Status.OK
-    assert stored_result(context, other.tasks[0]).status is Status.SKIPPED
+        assert code == 0
+        assert module.calls == ["probe", "shared", "probe"]
+        assert stored_result(context, base.tasks[0]).status is Status.OK
+        assert stored_result(context, other.tasks[0]).status is Status.SKIPPED
 
 
 def test_shared_side_effect_condition_is_evaluated_per_bundle(tmp_path):

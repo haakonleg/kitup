@@ -22,6 +22,7 @@ from .registry import (  # noqa: E402
     task,
 )
 from .results import CallResult  # noqa: E402
+from .session import Session  # noqa: E402
 
 __all__: Final = [
     "PACKAGE_NAME",
@@ -29,6 +30,7 @@ __all__: Final = [
     "CallResult",
     "Condition",
     "Module",
+    "Session",
     "TaskContext",
     "__version__",
     "bundle",

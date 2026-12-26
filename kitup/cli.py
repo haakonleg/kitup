@@ -9,7 +9,6 @@ from types import ModuleType
 from typing import Any, Final
 
 from . import PACKAGE_NAME, __version__
-from ._utils.importer import configure_pycache
 from ._utils.paths import expand_path
 from ._utils.validation import split_tags
 from .args import Args, Command, Option, Parser
@@ -21,19 +20,11 @@ from .modules import discover_builtin_modules
 from .output import Output
 from .presets import parse_with_presets
 from .privileges import PrivilegeManager
-from .project import (
-    BUNDLES_DIR,
-    PRESETS_DIR,
-    VARS_DIR,
-    Project,
-    discover_custom_modules,
-    load_project,
-    load_project_modules,
-    on_project_path,
-)
+from .project import BUNDLES_DIR, PRESETS_DIR, VARS_DIR, Project
 from .registry import MAIN_FILE, Bundle, Condition, Module
 from .resolver import BundlePlan, filter_plan, resolve
 from .runner import Runner
+from .session import Session
 from .variables import Vars, filter_var_paths, load_bundle_vars, load_vars
 
 _NO_DEFAULT: Final = object()
@@ -289,23 +280,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         args, preset_paths = parse_with_presets(build_parser(), arguments, on_warning=output.warning)
         _apply_defaults(args)
-        configure_pycache(disabled=args.no_pycache)
         output = Output(no_color=args.no_color, verbose=args.verbose, dry_run=args.dry_run)
         if args.command == "init":
             return _init(args, output)
         if args.command == "list-modules":
             return _list_modules(args, output)
 
-        project = load_project(
-            _project_root(args.project_dir),
-            preset_paths=preset_paths,
-            bundle_paths=args.bundle_path,
-            files_paths=args.files_path,
-            modules_paths=args.modules_path,
-            extra_var_paths=args.var_file,
-        )
-        with on_project_path(project.root):
-            return _run_project(args, project, output)
+        with Session(no_pycache=args.no_pycache) as session:
+            project = session.load_project(
+                _project_root(args.project_dir),
+                preset_paths=preset_paths,
+                bundle_paths=args.bundle_path,
+                files_paths=args.files_path,
+                modules_paths=args.modules_path,
+                extra_var_paths=args.var_file,
+            )
+            return _run_project(args, session, project, output)
     except KitupError as exc:
         output.error(str(exc))
         return 2 if isinstance(exc, (UsageError, PrivilegeError)) else 1
@@ -325,24 +315,27 @@ def _project_root(value: str | Path | None) -> Path:
 
 
 def _list_modules(args: Args, output: Output) -> int:
-    project = load_project_modules(_project_root(args.project_dir), modules_paths=args.modules_path)
-    output.banner()
-    output.write()
-    output.write(f"project: {_project_label(project, verbose=args.verbose)}")
-    _write_paths(output, "modules path", project.module_roots, verbose=args.verbose)
-    _print_module_group("built-in modules", discover_builtin_modules(), output, verbose=args.verbose, show_path=False)
-    _print_module_group(
-        "custom modules", discover_custom_modules(project), output, verbose=args.verbose, show_path=True
-    )
+    with Session(no_pycache=args.no_pycache) as session:
+        project = session.load_project_modules(_project_root(args.project_dir), modules_paths=args.modules_path)
+        output.banner()
+        output.write()
+        output.write(f"project: {_project_label(project, verbose=args.verbose)}")
+        _write_paths(output, "modules path", project.module_roots, verbose=args.verbose)
+        _print_module_group(
+            "built-in modules", discover_builtin_modules(), output, verbose=args.verbose, show_path=False
+        )
+        _print_module_group(
+            "custom modules", session.discover_custom_modules(), output, verbose=args.verbose, show_path=True
+        )
     return 0
 
 
-def _run_project(args: Args, project: Project, output: Output) -> int:
+def _run_project(args: Args, session: Session, project: Project, output: Output) -> int:
     if not project.bundles and args.command in {"apply", "check"}:
         raise ProjectError(_missing_bundles_message(project))
 
     if args.command == "check":
-        discover_custom_modules(project)
+        session.discover_custom_modules()
 
     registry = {bundle.id: bundle for bundle in project.bundles}
     plan = resolve(project.bundles, registry=registry)
@@ -529,12 +522,12 @@ def _print_module_details(entry: Module, output: Output, *, show_path: bool) -> 
     if entry.description:
         description = entry.description.replace("\n", "\n      ")
         output.write(f"      description: {description}")
-    module = sys.modules.get(entry.module_name)
+    module = sys.modules[entry.module_name]
     if show_path:
         path = getattr(module, "__file__", None)
         if path:
             output.write(f"      path: {path}")
-    functions = _module_functions(module) if module is not None else []
+    functions = _module_functions(module)
     if not functions:
         output.write("      functions: (none)")
         return

@@ -7,15 +7,13 @@ from kitup.errors import BundleError, PresetError, ProjectError
 from kitup.project import (
     discover_bundle_dirs,
     discover_var_paths,
-    load_project,
-    load_project_modules,
-    on_project_path,
     resolve_preset,
 )
 from kitup.resolver import resolve
 from kitup.variables import load_vars
 
 from ..helpers import make_project, write
+from .helpers import load_project, load_project_modules, make_session
 
 
 def task_source(name: str) -> str:
@@ -514,9 +512,8 @@ def test_vars_are_importable_as_a_package(tmp_path):
         vars="from vars.laptop import VALUE\n",
         var_files={"laptop": "VALUE = 1\n"},
     )
-    project = load_project(tmp_path)
-
-    with on_project_path(project.root):
+    with make_session() as session:
+        project = session.load_project(tmp_path)
         values = load_vars(project.var_paths)
 
     assert values.VALUE == 1
@@ -722,20 +719,22 @@ def test_extra_var_paths_are_resolved_and_validated(tmp_path):
         load_project(duplicate_root, extra_var_paths=[duplicate])
 
 
-def test_external_bundle_modules_are_purged_between_project_loads(tmp_path):
+def test_sequential_sessions_load_fresh_bundle_modules(tmp_path):
+    """Two sequential sessions loading the same root get fresh module objects."""
     external = tmp_path / "bundles"
     external_bundle(external, "extra")
     root = make_project(tmp_path / "machine", bundles={"local": task_source("local")})
 
-    first = load_project(root, bundle_paths=[external])
-    module_name = first.bundles[-1].tasks[0].func.__module__
-    assert module_name.startswith("bundles.extra")
-    old_module = sys.modules[module_name]
+    with make_session() as session:
+        first = session.load_project(root, bundle_paths=[external])
+        module_name = first.bundles[-1].tasks[0].func.__module__
+        assert module_name.startswith("bundles.extra")
+        old_module = sys.modules[module_name]
 
-    second = load_project(root, bundle_paths=[external])
-
-    assert sys.modules[module_name] is not old_module
-    assert second.bundles[-1].tasks[0].func is not first.bundles[-1].tasks[0].func
+    with make_session() as session:
+        second = session.load_project(root, bundle_paths=[external])
+        assert sys.modules[module_name] is not old_module
+        assert second.bundles[-1].tasks[0].func is not first.bundles[-1].tasks[0].func
 
 
 def test_bundle_imports_have_a_single_canonical_identity(tmp_path):
@@ -755,10 +754,11 @@ def test_bundle_imports_have_a_single_canonical_identity(tmp_path):
         },
     )
 
-    load_project(tmp_path)
+    with make_session() as session:
+        session.load_project(tmp_path)
 
-    assert "bundles.fonts.main" in sys.modules
-    assert not any(name.startswith("_kitup_bundle_") for name in sys.modules)
+        assert "bundles.fonts.main" in sys.modules
+        assert not any(name.startswith("_kitup_bundle_") for name in sys.modules)
 
 
 def test_module_level_side_effects_run_once(tmp_path):
@@ -783,13 +783,16 @@ def test_module_level_side_effects_run_once(tmp_path):
         },
     )
 
-    load_project(tmp_path)
+    with make_session() as session:
+        session.load_project(tmp_path)
 
-    assert sys._bundle_import_count == 1
+        assert sys._bundle_import_count == 1
     del sys._bundle_import_count
 
 
-def test_bundles_are_purged_between_project_loads(tmp_path):
+def test_sequential_sessions_load_fresh_bundles(tmp_path):
+    """Two sequential sessions loading different roots with the same bundle
+    names get independent module objects and bundle metadata."""
     first_root = make_project(
         tmp_path / "first",
         bundles={
@@ -809,12 +812,14 @@ def test_bundles_are_purged_between_project_loads(tmp_path):
         },
     )
 
-    load_project(first_root)
-    first_module = sys.modules["bundles.base.main"]
-    assert first_module.__kitup_bundle__.name == "First Base"
+    with make_session() as session:
+        session.load_project(first_root)
+        first_module = sys.modules["bundles.base.main"]
+        assert first_module.__kitup_bundle__.name == "First Base"
 
-    load_project(second_root)
-    second_module = sys.modules["bundles.base.main"]
-    assert second_module is not first_module
-    assert second_module.__kitup_bundle__.name == "Second Base"
-    assert str(second_module.__file__).startswith(str(second_root))
+    with make_session() as session:
+        session.load_project(second_root)
+        second_module = sys.modules["bundles.base.main"]
+        assert second_module is not first_module
+        assert second_module.__kitup_bundle__.name == "Second Base"
+        assert str(second_module.__file__).startswith(str(second_root))

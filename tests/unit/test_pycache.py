@@ -5,10 +5,10 @@ from pathlib import Path
 
 from kitup import cli
 from kitup._utils import importer
-from kitup.project import discover_custom_modules, load_project
 from kitup.variables import load_vars
 
 from ..helpers import make_project
+from .helpers import make_session
 
 
 def build_project(root: Path) -> Path:
@@ -21,20 +21,20 @@ def build_project(root: Path) -> Path:
     )
 
 
-def load_everything(root: Path) -> None:
-    """Load bundles, vars, and custom modules from ``root``."""
-    project = load_project(root)
+def load_everything(session, root: Path) -> None:
+    """Load bundles, vars, and custom modules from ``root`` within ``session``."""
+    project = session.load_project(root)
     load_vars(project.var_paths)
-    discover_custom_modules(project)
+    session.discover_custom_modules()
 
 
 def test_project_imports_and_cli_write_cache_or_disable_it(tmp_path, monkeypatch):
     root = build_project(tmp_path / "proj")
     cache = tmp_path / "cache"
     monkeypatch.setattr(importer, "default_pycache_prefix", lambda: cache)
-    importer.configure_pycache()
 
-    load_everything(root)
+    with make_session(no_pycache=False) as session:
+        load_everything(session, root)
 
     assert not list(root.rglob("__pycache__"))
     assert list(cache.rglob("*.pyc"))
@@ -42,9 +42,9 @@ def test_project_imports_and_cli_write_cache_or_disable_it(tmp_path, monkeypatch
     disabled_root = build_project(tmp_path / "disabled")
     disabled_cache = tmp_path / "disabled-cache"
     monkeypatch.setattr(importer, "default_pycache_prefix", lambda: disabled_cache)
-    importer.configure_pycache(disabled=True)
 
-    load_everything(disabled_root)
+    with make_session(no_pycache=True) as session:
+        load_everything(session, disabled_root)
 
     assert not list(disabled_root.rglob("__pycache__"))
     assert not list(disabled_cache.rglob("*.pyc"))
@@ -52,7 +52,6 @@ def test_project_imports_and_cli_write_cache_or_disable_it(tmp_path, monkeypatch
     cli_root = build_project(tmp_path / "cli")
     cli_cache = tmp_path / "default-cache"
     monkeypatch.setattr(importer, "default_pycache_prefix", lambda: cli_cache)
-    importer.configure_pycache()
 
     code = cli.main(["check", str(cli_root), "--no-color"])
 
@@ -66,11 +65,10 @@ def test_context_restores_previous_sys_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(importer, "default_pycache_prefix", lambda: prefix)
     monkeypatch.setattr(sys, "pycache_prefix", "/sentinel/prefix")
     monkeypatch.setattr(sys, "dont_write_bytecode", False)
-    importer.configure_pycache()
 
-    with importer.project_bytecode_cache():
+    with make_session(no_pycache=False) as session, session._importer.project_bytecode_cache():
         assert sys.pycache_prefix == str(prefix)
-        with importer.project_bytecode_cache():
+        with session._importer.project_bytecode_cache():
             assert sys.pycache_prefix == str(prefix)
         assert sys.pycache_prefix == str(prefix)
 
@@ -79,9 +77,8 @@ def test_context_restores_previous_sys_settings(tmp_path, monkeypatch):
 
     monkeypatch.setattr(sys, "pycache_prefix", None)
     monkeypatch.setattr(sys, "dont_write_bytecode", False)
-    importer.configure_pycache(disabled=True)
 
-    with importer.project_bytecode_cache():
+    with make_session(no_pycache=True) as session, session._importer.project_bytecode_cache():
         assert sys.dont_write_bytecode is True
         assert sys.pycache_prefix is None
 
