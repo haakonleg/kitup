@@ -1,4 +1,4 @@
-"""Small text helpers shared by line-based file editors."""
+"""Small text helpers shared across modules."""
 
 from typing import Final
 
@@ -10,6 +10,16 @@ LINE_BREAKS: Final = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
 def line_body(line: str) -> str:
     """Return ``line`` without its line ending."""
     return line.removesuffix("\n").removesuffix("\r")
+
+
+def parse_properties(text: str) -> dict[str, str]:
+    """Parse ``Key=value`` lines into a mapping, skipping lines without a separator."""
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        key, separator, value = line.partition("=")
+        if separator:
+            values[key.strip()] = value.strip()
+    return values
 
 
 def truncate(text: str, width: int) -> str:

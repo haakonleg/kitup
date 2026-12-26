@@ -95,7 +95,6 @@ def test_artifact_destinations_expand_home(tmp_path, home, monkeypatch):
     # Git clone destinations.
     monkeypatch.setattr("kitup._utils.executables.shutil.which", lambda name: "git" if name == "git" else None)
     command_runner = FakeCommandRunner()
-    command_runner.responses = [response(128)]
     context(tmp_path, command_runner=command_runner)
 
     git.repo("https://example.test/repo.git", "~/repo")

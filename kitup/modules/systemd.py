@@ -2,8 +2,8 @@
 
 from typing import Final, Literal
 
-from .._utils.locale import parsable_env
-from .._utils.validation import require_bool, require_scope, require_state, require_text
+from .._utils.text import parse_properties
+from .._utils.validation import require_bool, require_scope, require_state, require_success, require_text
 from ..context import TaskContext, current_context
 from ..errors import TaskFailed
 from ..registry import module
@@ -30,6 +30,8 @@ _PAST_TENSE: Final = {
     "stop": "stopped",
 }
 
+_SHOW_PROPERTIES: Final = ("LoadState", "ActiveState", "UnitFileState", "LoadError")
+
 
 def unit(
     unit: str, *, enabled: bool | None = None, state: SystemdState | None = None, scope: str = "system"
@@ -43,11 +45,12 @@ def unit(
         require_bool(enabled, "systemd enabled")
     base = _command(ctx, scope)
     desired = None if state is None else _desired_active(state)
+    properties = _show(ctx, base, unit)
 
     actions: list[str] = []
     summaries: list[str] = []
     if enabled is not None:
-        current_enabled = _is_enabled(ctx, base, unit)
+        current_enabled = properties["UnitFileState"] in _ENABLED_STATES
         if current_enabled != enabled:
             action = "enable" if enabled else "disable"
             actions.append(action)
@@ -56,7 +59,7 @@ def unit(
                 ctx.run(*base, action, unit, sudo=scope == "system")
 
     if desired is not None:
-        active = _is_active(ctx, base, unit)
+        active = properties["ActiveState"] == "active"
         if active != desired:
             action = "start" if desired else "stop"
             actions.append(action)
@@ -91,14 +94,24 @@ def _command(ctx: TaskContext, scope: str) -> list[str]:
     return ["systemctl"] if scope == "system" else ["systemctl", "--user"]
 
 
-def _is_enabled(ctx: TaskContext, base: list[str], unit: str) -> bool:
-    result = ctx.probe(*base, "is-enabled", unit, sudo=False, env=parsable_env(ctx))
-    return result.returncode == 0 and result.stdout.strip() in _ENABLED_STATES
+def _show(ctx: TaskContext, base: list[str], unit: str) -> dict[str, str]:
+    """Return a unit's state properties, failing when it is missing or fails to load."""
+    argv = [*base, "show", unit]
+    for prop in _SHOW_PROPERTIES:
+        argv.extend(["-p", prop])
+    result = ctx.probe(*argv, sudo=False)
+    require_success(result, f"could not inspect systemd unit {unit}")
 
-
-def _is_active(ctx: TaskContext, base: list[str], unit: str) -> bool:
-    result = ctx.probe(*base, "is-active", unit, sudo=False, env=parsable_env(ctx))
-    return result.returncode == 0 and result.stdout.strip() == "active"
+    properties = parse_properties(result.stdout)
+    absent = [prop for prop in _SHOW_PROPERTIES if prop not in properties]
+    if absent:
+        raise TaskFailed(f"could not parse systemctl show output for {unit}: missing {', '.join(absent)}")
+    if properties["LoadState"] == "not-found":
+        raise TaskFailed(f"systemd unit not found: {unit}")
+    load_error = properties["LoadError"]
+    if properties["LoadState"] == "error" or load_error:
+        raise TaskFailed(f"could not load systemd unit {unit}: {load_error or properties['LoadState']}")
+    return properties
 
 
 def _desired_active(state: SystemdState) -> bool:

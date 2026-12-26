@@ -5,6 +5,7 @@ from typing import Final, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .._utils.locale import parsable_env
+from .._utils.text import parse_properties
 from .._utils.validation import (
     has_control_characters,
     require_bool,
@@ -194,11 +195,7 @@ def _timedatectl_show(ctx: TaskContext, *properties: str) -> dict[str, str]:
     result = ctx.probe(*argv, sudo=False)
     require_success(result, "timedatectl show failed")
 
-    values: dict[str, str] = {}
-    for line in result.stdout.splitlines():
-        key, separator, value = line.partition("=")
-        if separator:
-            values[key.strip()] = value.strip()
+    values = parse_properties(result.stdout)
 
     for property in properties:
         if not values.get(property):

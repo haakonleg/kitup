@@ -1215,3 +1215,24 @@ def test_config_validates_arguments_before_touching_the_file(tmp_path):
     with pytest.raises(TaskFailed, match="toml value must not be empty"):
         uv.config("native-tls", value="  ", path=missing)
     assert not missing.exists()
+
+
+def test_convergence_probe_operational_error_raises(tmp_path):
+    project = tmp_path / "proj"
+    write_pyproject(project, '["requests"]')
+
+    # an operational failure of the sync pre-probe raises instead of reading as "not converged"
+    command = FakeCommandRunner()
+    command.responses = [response(2, stderr="error: Failed to parse: pyproject.toml\n")]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="could not check project state"):
+        uv.dependencies(["requests"], project=project)
+
+    # same for the lock pre-probe, after the sync probe passes
+    command = FakeCommandRunner()
+    command.responses = [response(0), response(2, stderr="error: tcp connect error\n")]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="could not check project state"):
+        uv.dependencies(["requests"], project=project)

@@ -202,6 +202,20 @@ def test_absent_resets_the_key_or_noops_at_the_schema_default(tmp_path):
     assert ctx.changes == []
 
 
+def test_absent_default_probe_failure_raises(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "'dark'\n"),
+        response(1, stderr="Failed to read the schema default\n"),
+    ]
+    ctx = make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match=r"gsettings org\.example theme: Failed to read the schema default"):
+        gsettings.key("org.example", "theme", state="absent")
+
+    assert ctx.changes == []
+
+
 @pytest.mark.parametrize(
     ("value", "stderr", "match"),
     [

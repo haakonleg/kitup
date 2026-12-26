@@ -28,6 +28,7 @@ from .._utils.validation import (
     require_collection,
     require_path,
     require_state,
+    require_success,
     require_text,
     require_texts,
     unique_strings,
@@ -395,11 +396,14 @@ def _project_converged(
     """Return whether the project is converged: the environment exists and both ``--check`` probes pass."""
     if initialized and dry_run:
         return False  # the project does not exist yet, so there is nothing to probe
-    return (
-        _project_env_exists(ctx, project_path)
-        and ctx.probe(*sync_probe).returncode == 0
-        and ctx.probe(*lock_probe).returncode == 0
-    )
+    if not _project_env_exists(ctx, project_path):
+        return False
+    for probe in (sync_probe, lock_probe):
+        result = ctx.probe(*probe)
+        if result.returncode == 1:
+            return False
+        require_success(result, f"could not check project state: {project_path}")
+    return True
 
 
 def _write_table(

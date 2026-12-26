@@ -67,3 +67,20 @@ def test_enable_start_and_disable_stop(tmp_path: Path, unit: str) -> None:
     assert run_kitup("apply", stop_root) == 0
     assert systemctl("is-enabled", unit).stdout.strip() == "disabled"
     assert systemctl("is-active", unit).stdout.strip() != "active"
+
+
+def test_missing_unit_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = write_bundle(
+        tmp_path / "missing",
+        "systemd_missing",
+        """
+        from kitup.modules import systemd
+
+        @task("enable a missing unit")
+        def enable_missing():
+            systemd.unit("kitup-no-such-unit.service", enabled=True)
+        """,
+    )
+    assert run_kitup("apply", root) == 1
+    captured = capsys.readouterr()
+    assert "systemd unit not found: kitup-no-such-unit.service" in captured.out + captured.err

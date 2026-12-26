@@ -31,22 +31,22 @@ def test_present_install_scenarios(tmp_path):
     # read-only probes never request sudo, even when a change follows
     command = FakeCommandRunner()
     sudo = FakeSudo()
-    command.responses = [response(0, "git\nvim\n")]
+    command.responses = [response(0, "OK:git\nOK:vim\n")]
     ctx = make_context(tmp_path, command=command, sudo=sudo)
 
     dnf.packages(["git", "vim"])
 
     assert command.calls[0][1]["sudo"] is False
     assert sudo.refresh_count == 0
-    assert argvs(command) == [["rpm", "-q", "--queryformat", "%{NAME}\n", "git", "vim"]]
+    assert argvs(command) == [["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "git", "vim"]]
     assert ctx.changes == []
 
     # only the missing packages are installed
     command = FakeCommandRunner()
     command.responses = [
-        response(1, "git\npackage vim is not installed\n"),
+        response(1, "OK:git\npackage vim is not installed\n"),
         response(0),
-        response(0, "vim\n"),
+        response(0, "OK:vim\n"),
     ]
     ctx = make_context(tmp_path, command=command)
 
@@ -70,7 +70,7 @@ def test_present_install_scenarios(tmp_path):
 
     dnf.packages(["git"])
 
-    assert argvs(command) == [["rpm", "-q", "--queryformat", "%{NAME}\n", "git"]]
+    assert argvs(command) == [["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "git"]]
     assert ctx.changes[0].summary == "+git"
 
     # excludes are forwarded to dnf
@@ -78,7 +78,7 @@ def test_present_install_scenarios(tmp_path):
     command.responses = [
         response(1, "package git is not installed\n"),
         response(0),
-        response(0, "git\n"),
+        response(0, "OK:git\n"),
     ]
     make_context(tmp_path, command=command)
 
@@ -101,7 +101,7 @@ def test_refresh_scenarios(tmp_path):
     command.responses = [
         response(1, "package vim is not installed\n"),
         response(0),
-        response(0, "vim\n"),
+        response(0, "OK:vim\n"),
     ]
     ctx = make_context(tmp_path, command=command)
 
@@ -141,12 +141,12 @@ def test_refresh_scenarios(tmp_path):
 
     # nothing missing means no change
     command = FakeCommandRunner()
-    command.responses = [response(0, "git\n")]
+    command.responses = [response(0, "OK:git\n")]
     ctx = make_context(tmp_path, command=command)
 
     dnf.packages(["git"], refresh=True)
 
-    assert argvs(command) == [["rpm", "-q", "--queryformat", "%{NAME}\n", "git"]]
+    assert argvs(command) == [["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "git"]]
     assert ctx.changes == []
 
     # dry run reports the pending install without running dnf
@@ -156,7 +156,7 @@ def test_refresh_scenarios(tmp_path):
 
     dnf.packages(["git"], refresh=True)
 
-    assert argvs(command) == [["rpm", "-q", "--queryformat", "%{NAME}\n", "git"]]
+    assert argvs(command) == [["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "git"]]
     assert ctx.changes[0].summary == "+git"
 
 
@@ -166,7 +166,7 @@ def test_allowerasing_and_repo_selection_scenarios(tmp_path):
     command.responses = [
         response(1, "package vim is not installed\n"),
         response(0),
-        response(0, "vim\n"),
+        response(0, "OK:vim\n"),
     ]
     ctx = make_context(tmp_path, command=command)
 
@@ -218,12 +218,12 @@ def test_allowerasing_and_repo_selection_scenarios(tmp_path):
 
     # options are inert when nothing is missing
     command = FakeCommandRunner()
-    command.responses = [response(0, "git\n")]
+    command.responses = [response(0, "OK:git\n")]
     ctx = make_context(tmp_path, command=command)
 
     dnf.packages(["git"], allowerasing=True, enablerepo=["myrepo"], disablerepo=["other"])
 
-    assert argvs(command) == [["rpm", "-q", "--queryformat", "%{NAME}\n", "git"]]
+    assert argvs(command) == [["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "git"]]
     assert ctx.changes == []
 
     # dry run reports the pending install without running dnf
@@ -233,7 +233,7 @@ def test_allowerasing_and_repo_selection_scenarios(tmp_path):
 
     dnf.packages(["git"], allowerasing=True, disablerepo="*")
 
-    assert argvs(command) == [["rpm", "-q", "--queryformat", "%{NAME}\n", "git"]]
+    assert argvs(command) == [["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "git"]]
     assert ctx.changes[0].summary == "+git"
 
 
@@ -266,13 +266,13 @@ def test_group_install_scenarios(tmp_path):
         response(1, "package ripgrep is not installed\n"),
         response(0),
         response(0, "Installed groups:\n base\n multimedia\n"),
-        response(0, "ripgrep\n"),
+        response(0, "OK:ripgrep\n"),
     ]
     ctx = make_context(tmp_path, command=command)
 
     dnf.packages(["@multimedia", "ripgrep"])
 
-    assert command.calls[1][0] == ["rpm", "-q", "--queryformat", "%{NAME}\n", "ripgrep"]
+    assert command.calls[1][0] == ["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "ripgrep"]
     assert command.calls[2][0] == [
         "dnf5",
         "install",
@@ -362,7 +362,7 @@ def test_remove_scenarios(tmp_path):
     # installed packages are removed
     command = FakeCommandRunner()
     command.responses = [
-        response(0, "git\n"),
+        response(0, "OK:git\n"),
         response(0),
         response(1, "package git is not installed\n"),
     ]
@@ -376,17 +376,17 @@ def test_remove_scenarios(tmp_path):
 
 def test_swap_replaces_package_and_is_idempotent(tmp_path):
     command = FakeCommandRunner()
-    command.responses = [response(0, "ffmpeg\n")]
+    command.responses = [response(0, "OK:ffmpeg\n")]
     ctx = make_context(tmp_path, command=command)
 
     dnf.swap("ffmpeg-free", "ffmpeg")
-    assert argvs(command) == [["rpm", "-q", "--queryformat", "%{NAME}\n", "ffmpeg"]]
+    assert argvs(command) == [["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "ffmpeg"]]
     assert ctx.changes == []
 
     command.responses = [
         response(1, "package ffmpeg is not installed\n"),
         response(0),
-        response(0, "ffmpeg\n"),
+        response(0, "OK:ffmpeg\n"),
     ]
     ctx = make_context(tmp_path, command=command)
     dnf.swap("ffmpeg-free", "ffmpeg", allowerasing=True)
@@ -399,7 +399,7 @@ def test_swap_replaces_package_and_is_idempotent(tmp_path):
         "--allowerasing",
     ]
     assert command.calls[2][1]["sudo"] is True
-    assert command.calls[3][0] == ["rpm", "-q", "--queryformat", "%{NAME}\n", "ffmpeg"]
+    assert command.calls[3][0] == ["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "ffmpeg"]
     assert call_data(ctx.changes[0]) == {"removed": "ffmpeg-free", "installed": "ffmpeg"}
     assert ctx.changes[0].summary == "swap ffmpeg-free -> ffmpeg"
 
@@ -525,14 +525,14 @@ def test_rpm_scenarios(tmp_path):
         "%{name}\n",
         source,
     ]
-    assert command.calls[1][0] == ["rpm", "-q", "--queryformat", "%{NAME}\n", "tool-release"]
+    assert command.calls[1][0] == ["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "tool-release"]
     assert command.calls[2][0] == ["dnf5", "install", "-y", source]
     assert command.calls[2][1]["sudo"] is True
     assert call_data(result) == {"installed": ["tool-release"]}
 
     # an already installed release package is a no-op
     command = FakeCommandRunner()
-    command.responses = [response(0, "tool-release\n"), response(0, "tool-release\n")]
+    command.responses = [response(0, "tool-release\n"), response(0, "OK:tool-release\n")]
     ctx = make_context(tmp_path, command=command)
 
     result = dnf.rpm(source)
@@ -544,7 +544,7 @@ def test_rpm_scenarios(tmp_path):
             "%{name}\n",
             source,
         ],
-        ["rpm", "-q", "--queryformat", "%{NAME}\n", "tool-release"],
+        ["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "tool-release"],
     ]
     assert result.changed is False
     assert call_data(result) == {"installed": []}
@@ -567,7 +567,7 @@ def test_rpm_scenarios(tmp_path):
             "%{name}\n",
             source,
         ],
-        ["rpm", "-q", "--queryformat", "%{NAME}\n", "tool-release"],
+        ["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "tool-release"],
     ]
     assert result.changed is True
     assert call_data(result) == {"installed": ["tool-release"]}
@@ -908,7 +908,7 @@ def test_config_rejects_directories_symlinks_and_non_utf8_files(tmp_path):
 
 def test_installed_query_pins_parsable_locale(tmp_path):
     command = FakeCommandRunner()
-    command.responses = [response(0, "git\n")]
+    command.responses = [response(0, "OK:git\n")]
     make_context(tmp_path, command=command)
 
     dnf.packages(["git"])
@@ -945,3 +945,50 @@ def test_unmatched_diagnostic_raises_instead_of_masking(tmp_path):
 
     with pytest.raises(TaskFailed, match="could not query installed packages"):
         dnf.packages(["foo"])
+
+
+def test_operational_error_on_stdout_raises(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(1, "OK:foo\npackage bar is not installed\nerror: rpmdb open failed\n")]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="could not query installed packages: error: rpmdb open failed"):
+        dnf.packages(["foo", "bar"])
+
+
+def test_nevra_request_counts_as_installed(tmp_path):
+    # The marker line carries the package NAME, which differs from a NEVRA request.
+    command = FakeCommandRunner()
+    command.responses = [
+        response(1, "OK:bash\npackage vim is not installed\n"),
+        response(0),
+        response(0, "OK:vim\n"),
+    ]
+    ctx = make_context(tmp_path, command=command)
+
+    dnf.packages(["bash-5.3.9-3.fc44.x86_64", "vim"])
+
+    assert command.calls[1][0] == ["dnf5", "install", "-y", "--setopt=install_weak_deps=False", "vim"]
+    assert call_data(ctx.changes[0]) == {
+        "added": ["vim"],
+        "groups": [],
+        "packages": ["vim"],
+    }
+
+
+def test_reposdir_probe_failure_raises(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(1, stderr="error: failed to read config\n")]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="could not dump the dnf main configuration"):
+        dnf.repository("https://example.test/tool.repo")
+
+
+def test_reposdir_missing_key_raises(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(0, "cachedir = /var/cache/dnf\n")]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="did not report reposdir"):
+        dnf.repository("https://example.test/tool.repo")

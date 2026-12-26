@@ -3,7 +3,7 @@ import pytest
 from kitup.errors import TaskFailed
 from kitup.modules import git
 
-from .helpers import FakeCommandRunner, argvs, call_data, make_context, response
+from .helpers import DEFAULT_PARSABLE_ENV, FakeCommandRunner, argvs, call_data, make_context, response
 
 URL = "https://example.test/repo.git"
 OLD_URL = "https://example.test/old.git"
@@ -11,6 +11,7 @@ OLD = "1" * 40
 NEW = "2" * 40
 SHA = "a" * 40
 TAG = "b" * 40
+NOT_A_REPO = "fatal: not a git repository (or any of the parent directories): .git\n"
 
 IS_REPO = ["git", "-C", "{dest}", "rev-parse", "--show-toplevel"]
 
@@ -44,18 +45,17 @@ def ls_remote_head(sha, branch="main"):
 
 def test_clone_scenarios(tmp_path):
     command = FakeCommandRunner()
-    command.responses = [response(128)]
+    command.responses = [response(0)]
     ctx = make_context(tmp_path, command=command)
     dest = tmp_path / "repo"
 
     git.repo(URL, dest)
 
     assert argvs(command) == [
-        is_repo(str(dest)),
         ["git", "clone", URL, str(dest)],
     ]
-    assert command.calls[1][1]["env"] == {"GIT_TERMINAL_PROMPT": "0"}
-    assert command.calls[1][1]["sudo"] is False
+    assert command.calls[0][1]["env"] == {"GIT_TERMINAL_PROMPT": "0"}
+    assert command.calls[0][1]["sudo"] is False
     assert call_data(ctx.changes[0]) == {
         "repo": URL,
         "dest": str(dest),
@@ -65,13 +65,13 @@ def test_clone_scenarios(tmp_path):
     assert ctx.changes[0].summary == f"clone {URL} into {dest}"
 
     command = FakeCommandRunner()
-    command.responses = [response(1)]
+    command.responses = [response(0)]
     make_context(tmp_path, command=command)
     dest = tmp_path / "repo-options"
 
     git.repo(URL, dest, version="main", single_branch=True, depth=5)
 
-    assert command.calls[1][0] == [
+    assert command.calls[0][0] == [
         "git",
         "clone",
         "--depth=5",
@@ -82,20 +82,19 @@ def test_clone_scenarios(tmp_path):
     ]
 
     command = FakeCommandRunner()
-    command.responses = [response(1), response(0), response(0)]
+    command.responses = [response(0), response(0)]
     make_context(tmp_path, command=command)
     dest = tmp_path / "repo-sha"
 
     git.repo(URL, dest, version=SHA)
 
     assert argvs(command) == [
-        is_repo(str(dest)),
         ["git", "clone", URL, str(dest)],
         ["git", "-C", str(dest), "checkout", "--force", SHA],
     ]
 
     command = FakeCommandRunner()
-    command.responses = [response(1)]
+    command.responses = [response(128, stderr=NOT_A_REPO)]
     make_context(tmp_path, command=command)
     empty = tmp_path / "repo-empty"
     empty.mkdir()
@@ -219,7 +218,7 @@ def test_version_resolution_prefers_branches_then_tags(tmp_path):
     command.responses = [
         *existing_checkout(dest),
         response(0),
-        response(128),
+        response(1),
         response(0, f"{NEW}\n"),
         response(0, f"{NEW}\n"),
     ]
@@ -239,8 +238,8 @@ def test_unknown_version_fails(tmp_path):
     command.responses = [
         *existing_checkout(dest),
         response(0),
-        response(128),
-        response(128),
+        response(1),
+        response(1),
     ]
 
     with pytest.raises(TaskFailed, match="version 'nope' not found"):
@@ -405,7 +404,7 @@ def test_remote_url_changes_update_fetch_and_reconcile_urls(tmp_path):
     missing.mkdir()
     command.responses = [
         toplevel(str(missing)),
-        response(128),
+        response(2),
         response(0),
         response(0),
         response(0, f"{NEW}\n"),
@@ -449,13 +448,12 @@ def test_dry_run_url_change_does_not_fetch_the_old_remote(tmp_path):
 
 def test_dry_run_clone_records_without_running(tmp_path):
     command = FakeCommandRunner()
-    command.responses = [response(128)]
     ctx = make_context(tmp_path, command=command, dry_run=True)
     dest = tmp_path / "repo"
 
     git.repo(URL, dest)
 
-    assert argvs(command) == [is_repo(str(dest))]
+    assert argvs(command) == []
     assert [change.summary for change in ctx.changes] == [f"clone {URL} into {dest}"]
 
 
@@ -586,7 +584,7 @@ def test_dry_run_unknown_version_fails(tmp_path):
     command.responses = [
         *existing_checkout(dest),
         response(0, ""),
-        response(128),
+        response(1),
     ]
 
     with pytest.raises(TaskFailed, match="version 'nope' not found on"):
@@ -602,7 +600,7 @@ def test_dry_run_sha_version_verification(tmp_path):
     dest.mkdir()
     command.responses = [
         *existing_checkout(dest),
-        response(128),
+        response(1),
         response(0, f"{OLD}\n"),
         response(0, ""),
     ]
@@ -670,7 +668,7 @@ def test_dry_run_dirty_worktree_blocks_update(tmp_path):
 
 def test_non_empty_non_repo_destination_fails(tmp_path):
     command = FakeCommandRunner()
-    command.responses = [response(1)]
+    command.responses = [response(128, stderr=NOT_A_REPO)]
     make_context(tmp_path, command=command)
     dest = tmp_path / "repo"
     dest.mkdir()
@@ -725,3 +723,63 @@ def test_missing_git_binary_fails(tmp_path, monkeypatch):
         git.repo(URL, tmp_path / "repo")
 
     assert command.calls == []
+
+
+def test_is_repo_probe_pins_locale_and_classifies_failures(tmp_path):
+    dest = tmp_path / "repo"
+    dest.mkdir()
+
+    # the not-a-repository diagnostic is a legitimate negative under the pinned locale
+    command = FakeCommandRunner()
+    command.responses = [response(128, stderr=NOT_A_REPO), response(0)]
+    ctx = make_context(tmp_path, command=command)
+
+    git.repo(URL, dest)
+
+    assert command.calls[0][1]["env"] == {"GIT_TERMINAL_PROMPT": "0", **DEFAULT_PARSABLE_ENV}
+    assert ctx.changes[0].summary == f"clone {URL} into {dest}"
+
+    # an operational failure raises instead of reading as "not a repo"
+    command = FakeCommandRunner()
+    command.responses = [response(128, stderr="fatal: bad config line 12 in file .git/config\n")]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="could not inspect"):
+        git.repo(URL, dest)
+
+    # a translated diagnostic does not match the pinned-locale text and raises
+    command = FakeCommandRunner()
+    command.responses = [response(128, stderr="Schwerwiegend: Kein Git-Repository\n")]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="could not inspect"):
+        git.repo(URL, dest)
+
+
+def test_remote_url_operational_error_raises(tmp_path):
+    dest = tmp_path / "repo"
+    dest.mkdir()
+    command = FakeCommandRunner()
+    command.responses = [
+        toplevel(str(dest)),
+        response(128, stderr="fatal: bad config line 12 in file .git/config\n"),
+    ]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="could not read remote origin"):
+        git.repo(URL, dest)
+
+
+def test_resolve_local_operational_error_raises(tmp_path):
+    dest = tmp_path / "repo"
+    dest.mkdir()
+    command = FakeCommandRunner()
+    command.responses = [
+        *existing_checkout(dest),
+        response(0),
+        response(128, stderr="fatal: bad object HEAD\n"),
+    ]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="could not resolve origin/HEAD"):
+        git.repo(URL, dest)

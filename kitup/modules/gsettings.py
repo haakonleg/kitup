@@ -80,8 +80,8 @@ def _require_key_args(ctx: TaskContext, schema: str, key: str) -> None:
 def _reset(ctx: TaskContext, schema: str, key: str) -> CallResult:
     # Read first so a missing schema or key fails before recording a change.
     current = _get(ctx, schema, key)
-    default = ctx.probe("gsettings", "get", schema, key, sudo=False, env={"GSETTINGS_BACKEND": "memory"})
-    if default.returncode == 0 and current == default.stdout.strip():
+    default = _get(ctx, schema, key, env={"GSETTINGS_BACKEND": "memory"})
+    if current == default:
         return CallResult(changed=False, summary=f"ensure {schema} {key} is reset", schema=schema, key=key)
 
     call = CallResult(changed=True, summary=f"reset {schema} {key}", schema=schema, key=key)

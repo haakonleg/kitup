@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from .._utils.executables import require_command
+from .._utils.locale import parsable_env
 from .._utils.paths import expand_path
 from .._utils.validation import require_bool, require_path, require_success, require_text
 from ..context import TaskContext, current_context
@@ -55,7 +56,7 @@ def repo(
     path = expand_path(dest, error=TaskFailed)
     if path.exists() and not path.is_dir():
         raise TaskFailed(f"git destination exists and is not a directory: {dest}")
-    if not _is_repo(ctx, git, str(path), path):
+    if not _is_repo(ctx, git, path):
         if path.is_dir() and any(path.iterdir()):
             raise TaskFailed(f"git destination is not empty and not a git repository: {dest}")
         return ctx.changed(_clone(ctx, git, url, path, version=version, single_branch=single_branch, depth=depth))
@@ -141,19 +142,24 @@ def _reconcile(
     return CallResult(changed=True, summary="; ".join(summaries), **data)
 
 
-def _is_repo(ctx: TaskContext, git: str, dest: str, path: Path) -> bool:
+def _is_repo(ctx: TaskContext, git: str, path: Path) -> bool:
     """Return whether ``path`` is itself the top level of a checkout."""
-    result = ctx.probe(git, "-C", dest, "rev-parse", "--show-toplevel")
-    if result.returncode != 0:
+    if not path.exists():
         return False
-    return Path(result.stdout.strip()).resolve() == path.resolve()
+    result = ctx.probe(git, "-C", str(path), "rev-parse", "--show-toplevel", env=parsable_env(ctx, env=_GIT_ENV))
+    if result.returncode == 0:
+        return Path(result.stdout.strip()).resolve() == path.resolve()
+    if not result.stderr.strip().startswith("fatal: not a git repository"):
+        require_success(result, f"could not inspect {path}")
+    return False
 
 
 def _remote_url(ctx: TaskContext, git: str, dest: str) -> str | None:
     result = ctx.probe(git, "-C", dest, "remote", "get-url", "origin")
-    if result.returncode != 0:
+    if result.returncode == 2:
         return None
-    return result.stdout.strip()
+    require_success(result, f"could not read remote origin of {dest}")
+    return result.stdout.strip() or None
 
 
 def _fetch(ctx: TaskContext, git: str, dest: str) -> None:
@@ -164,9 +170,13 @@ def _fetch(ctx: TaskContext, git: str, dest: str) -> None:
 def _resolve_local(ctx: TaskContext, git: str, dest: str, ref: str) -> str | None:
     """Resolve ``ref`` to a commit in the checkout, or return None."""
     result = ctx.probe(git, "-C", dest, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
-    if result.returncode == 0 and result.stdout.strip():
-        return result.stdout.strip()
-    return None
+    if result.returncode == 1:
+        return None
+    require_success(result, f"could not resolve {ref} in {dest}")
+    sha = result.stdout.strip()
+    if not sha:
+        raise TaskFailed(f"could not resolve {ref} in {dest}: empty output")
+    return sha
 
 
 def _ls_remote(ctx: TaskContext, git: str, url: str, *patterns: str) -> dict[str, str]:

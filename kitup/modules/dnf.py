@@ -33,6 +33,7 @@ module("dnf", "RPM packages, groups, repositories, COPR, and dnf.conf options.")
 
 _DEFAULT_CONFIG_PATH: Final = Path("/etc/dnf/dnf.conf")
 _MISSING_PACKAGE: Final = re.compile(r"^package (.+) is not installed$")
+_INSTALLED_MARKER: Final = "OK:"
 
 
 def packages(
@@ -451,15 +452,14 @@ def _repository_path(ctx: TaskContext, filename: str) -> Path:
 
 def _reposdir(ctx: TaskContext) -> Path:
     result = ctx.probe(_dnf_command(ctx), "--dump-main-config", sudo=False, env=parsable_env(ctx))
-    if result.returncode == 0:
-        for line in result.stdout.splitlines():
-            key, separator, value = line.partition("=")
-            if separator and key.strip() == "reposdir":
-                first = value.split(",", 1)[0].strip()
-                if first:
-                    return Path(first)
-
-    return Path("/etc/yum.repos.d")
+    require_success(result, "could not dump the dnf main configuration")
+    for line in result.stdout.splitlines():
+        key, separator, value = line.partition("=")
+        if separator and key.strip() == "reposdir":
+            first = value.split(",", 1)[0].strip()
+            if first:
+                return Path(first)
+    raise TaskFailed("dnf --dump-main-config did not report reposdir")
 
 
 def _add_repository_command(ctx: TaskContext, source: str | Path, filename: str) -> list[str]:
@@ -572,28 +572,27 @@ def _missing_packages(ctx: TaskContext, names: list[str]) -> list[str]:
 def _query_installed_packages(ctx: TaskContext, names: list[str]) -> set[str]:
     """Return the subset of ``names`` that is installed, using one ``rpm`` call.
 
-    On a nonzero exit, stderr output other than missing-package diagnostics
-    raises.
+    Installed packages print an ``OK:``-prefixed marker line, so on a nonzero
+    exit any other unmatched output is an operational error and raises.
     """
     if not names:
         return set()
-    result = ctx.probe("rpm", "-q", "--queryformat", "%{NAME}\n", *names, sudo=False, env=parsable_env(ctx))
+    result = ctx.probe("rpm", "-q", "--queryformat", "OK:%{NAME}\n", *names, sudo=False, env=parsable_env(ctx))
+    if result.returncode == 0:
+        return set(names)
     missing: set[str] = set()
+    unexpected: list[str] = []
     for line in (*result.stdout.splitlines(), *result.stderr.splitlines()):
-        match = _MISSING_PACKAGE.match(line.strip())
+        stripped = line.strip()
+        if not stripped or stripped.startswith(_INSTALLED_MARKER):
+            continue
+        match = _MISSING_PACKAGE.match(stripped)
         if match:
             missing.add(match.group(1))
-    if result.returncode != 0:
-        unexpected = [
-            stripped
-            for line in result.stderr.splitlines()
-            if (stripped := line.strip()) and not _MISSING_PACKAGE.match(stripped)
-        ]
-        if unexpected or not missing:
-            # stderr detail is already captured in ``unexpected`` or ``missing``.
-            detail = "; ".join(unexpected) or result.stdout.strip()
-            message = (
-                f"could not query installed packages: {detail}" if detail else "could not query installed packages"
-            )
-            raise TaskFailed(message)
+        else:
+            unexpected.append(stripped)
+    if unexpected or not missing:
+        detail = "; ".join(unexpected)
+        message = f"could not query installed packages: {detail}" if detail else "could not query installed packages"
+        raise TaskFailed(message)
     return set(names) - missing
