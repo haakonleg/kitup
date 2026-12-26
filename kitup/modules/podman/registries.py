@@ -119,26 +119,14 @@ def login(
     require_text(password, "registry password")
     if any(character in password for character in ("\n", "\r", "\0")):
         raise TaskFailed("registry password must not contain newlines or null bytes")
-    if authfile is not None:
-        require_path(authfile, "registry authfile")
-    authfile_path = expand_path(authfile, error=TaskFailed) if authfile is not None else None
+    authfile_args = _authfile_args(authfile)
     if tls_verify is not None:
         require_bool(tls_verify, "registry tls_verify")
     require_bool(force, "registry force")
     require_bool(sudo, "registry sudo")
 
     podman_command = podman(ctx)
-    if (
-        not force
-        and _login_status(
-            ctx,
-            podman_command,
-            registry,
-            authfile=authfile_path,
-            sudo=sudo,
-        )
-        == username
-    ):
+    if not force and _login_status(ctx, podman_command, registry, authfile_args=authfile_args, sudo=sudo) == username:
         return ctx.changed(
             changed=False,
             summary=f"ensure login to {registry} as {username}",
@@ -149,9 +137,7 @@ def login(
     call = CallResult(changed=True, summary=f"login to {registry} as {username}", registry=registry, username=username)
     if ctx.dry_run:
         return ctx.changed(call)
-    command = [podman_command, "login", f"--username={username}", "--password-stdin"]
-    if authfile_path is not None:
-        command.append(f"--authfile={authfile_path}")
+    command = [podman_command, "login", f"--username={username}", "--password-stdin", *authfile_args]
     if tls_verify is not None:
         command.append(f"--tls-verify={'true' if tls_verify else 'false'}")
     command.append(registry)
@@ -163,23 +149,17 @@ def logout(registry: str, *, authfile: str | Path | None = None, sudo: bool = Fa
     """Log out of a container registry."""
     ctx = current_context()
     require_text(registry, "registry")
-    if authfile is not None:
-        require_path(authfile, "registry authfile")
+    authfile_args = _authfile_args(authfile)
     require_bool(sudo, "registry sudo")
-    authfile_path = expand_path(authfile, error=TaskFailed) if authfile is not None else None
 
     podman_command = podman(ctx)
-    if _login_status(ctx, podman_command, registry, authfile=authfile_path, sudo=sudo) is None:
+    if _login_status(ctx, podman_command, registry, authfile_args=authfile_args, sudo=sudo) is None:
         return ctx.changed(changed=False, summary=f"ensure logout from {registry}", registry=registry)
 
     call = CallResult(changed=True, summary=f"logout from {registry}", registry=registry)
     if ctx.dry_run:
         return ctx.changed(call)
-    command = [podman_command, "logout"]
-    if authfile_path is not None:
-        command.append(f"--authfile={authfile_path}")
-    command.append(registry)
-    ctx.run(*command, sudo=sudo)
+    ctx.run(podman_command, "logout", *authfile_args, registry, sudo=sudo)
     return ctx.changed(call)
 
 
@@ -214,13 +194,18 @@ def _registry_document(
     return "\n".join(lines) + "\n"
 
 
+def _authfile_args(authfile: str | Path | None) -> list[str]:
+    """Validate and encode the ``--authfile`` option."""
+    if authfile is None:
+        return []
+    require_path(authfile, "registry authfile")
+    return [f"--authfile={expand_path(authfile, error=TaskFailed)}"]
+
+
 def _login_status(
-    ctx: TaskContext, podman_command: str, registry: str, *, authfile: str | Path | None, sudo: bool
+    ctx: TaskContext, podman_command: str, registry: str, *, authfile_args: list[str], sudo: bool
 ) -> str | None:
-    command = [podman_command, "login", "--get-login"]
-    if authfile is not None:
-        command.append(f"--authfile={authfile}")
-    command.append(registry)
+    command = [podman_command, "login", "--get-login", *authfile_args, registry]
     result = ctx.probe(*command, sudo=sudo)
     if result.returncode != 0:
         return None

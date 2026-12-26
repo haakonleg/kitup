@@ -115,14 +115,19 @@ Ensure a container is created, started, stopped, or absent.
 - `command` — a string split with shell quoting rules, or an argv sequence.
 - `options` — Podman option mapping. Keys are normalized to `--flag` form;
   booleans, scalars, sequences, and mappings are supported.
-- `recreate` — remove and recreate an existing container. Only valid with
-  `"present"` or `"started"`.
+- `recreate` — force removal and recreation of an existing container,
+  regardless of drift. Only valid with `"present"` or `"started"`.
 - `stop_timeout` — seconds passed to `podman create` and `podman stop`.
 - `timeout` — command timeout in seconds.
 - `sudo=True` — run as root.
 
-Existing containers are never modified. Changing `image`, `command`, or
-`options` requires `recreate=True`. Paused containers are rejected.
+When the container already exists and `image` is given, changes to the
+image, `command`, `options`, or `stop_timeout` recreate the container;
+unchanged configurations are left untouched. Drift is detected with a
+config hash stored in the `io.kitup.hash` container label, and a container
+without the label (created outside kitup, for example) is recreated once
+to adopt it. Without `image` only the state is managed. Paused containers
+are rejected.
 
 `"started"` requires a process that stays running. A container whose command
 exits immediately is rejected with a clear error; use `"present"` to create
@@ -278,9 +283,10 @@ Write a Quadlet `.container` file.
 Keys managed by the module (`ContainerName`, `Image`, `Exec`, `StopTimeout`,
 and `PodmanArgs`) cannot be used in `extra_options`. The generated file always
 includes `[Service] Restart=always`; this is not configurable. Parent
-directories must already exist. The module writes the Quadlet but does not run
-`systemctl daemon-reload`; use [`systemd.daemon_reload`](systemd.md)
-afterwards.
+directories must already exist. The module writes the Quadlet but does not
+reload or restart anything; when the result reports a change, run
+[`systemd.daemon_reload`](systemd.md) before restarting `<name>.service` to
+apply the new file.
 
 ### Result fields
 
@@ -303,5 +309,8 @@ podman.quadlet(
 - `sudo=True` runs command-backed operations as root.
 - These opt-ins are intentionally non-idempotent: `image(pull="always")`,
   `build(force=True)`, `container(recreate=True)`, and `login(force=True)`.
-- `build` and `container` do not detect content drift. Use `force=True` or
-  `recreate=True` to apply changes.
+- `build` does not detect content drift in the build context. Use
+  `force=True` to apply changes.
+- Do not manage the same name with both `quadlet()` and `container()`: a
+  Quadlet-started container carries no `io.kitup.hash` label and is
+  recreated as unmanaged.

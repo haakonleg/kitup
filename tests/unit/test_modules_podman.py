@@ -1,9 +1,11 @@
+import json
 import stat
 
 import pytest
 
 from kitup.errors import TaskFailed
 from kitup.modules import podman
+from kitup.modules.podman.common import CONFIG_HASH_LABEL, config_hash, container_command, option_args
 from kitup.registry import Bundle
 
 from .helpers import (
@@ -17,6 +19,7 @@ from .helpers import (
 
 PODMAN = "/usr/bin/podman"
 IMAGE = "localhost/example:latest"
+IMAGE_ID = "sha256:0123456789abcdef"
 CONTAINER = "example"
 REGISTRY = "registry.example.com"
 UNIT = "[Unit]\nDescription=test\n\n[Service]\nExecStart=/usr/bin/podman start example\n"
@@ -32,6 +35,27 @@ def podman_available(monkeypatch):
 
 def missing_container():
     return response(125, stderr="Error: no such container\n")
+
+
+def missing_image():
+    return response(125, stderr=f"Error: {IMAGE}: image not known\n")
+
+
+def image_id_response(image_id=IMAGE_ID):
+    return response(0, f"{image_id}\n")
+
+
+def desired_digest(*, image_id=IMAGE_ID, command=None, options=None, stop_timeout=None):
+    return config_hash(
+        image_id=image_id,
+        command=container_command(command),
+        option_tokens=option_args(options),
+        stop_timeout=stop_timeout,
+    )
+
+
+def labels_response(digest):
+    return response(0, json.dumps({CONFIG_HASH_LABEL: digest}) + "\n")
 
 
 def context(tmp_path, *, dry_run=False, command=None, sudo=None):
@@ -330,20 +354,18 @@ def test_build_rejects_invalid_arguments(tmp_path):
 def test_tag_scenarios(tmp_path):
     command = FakeCommandRunner()
     command.responses = [
-        response(0, "sha256:source\n"),
-        response(1),
-        response(0),
-        response(0, "sha256:other\n"),
+        image_id_response("sha256:source"),
+        missing_image(),
+        image_id_response("sha256:other"),
         response(0),
     ]
     ctx = context(tmp_path, command=command)
     podman.tag(IMAGE, ["localhost/one:latest", "localhost/two:latest"])
-    assert argvs(command)[4] == [
-        PODMAN,
-        "tag",
-        IMAGE,
-        "localhost/one:latest",
-        "localhost/two:latest",
+    assert argvs(command) == [
+        [PODMAN, "image", "inspect", "--format", "{{.Id}}", IMAGE],
+        [PODMAN, "image", "inspect", "--format", "{{.Id}}", "localhost/one:latest"],
+        [PODMAN, "image", "inspect", "--format", "{{.Id}}", "localhost/two:latest"],
+        [PODMAN, "tag", IMAGE, "localhost/one:latest", "localhost/two:latest"],
     ]
     assert call_data(ctx.changes[0]) == {
         "source": IMAGE,
@@ -352,13 +374,12 @@ def test_tag_scenarios(tmp_path):
 
     command = FakeCommandRunner()
     command.responses = [
-        response(0, "sha256:source\n"),
-        response(0),
-        response(0, "sha256:source\n"),
+        image_id_response("sha256:source"),
+        image_id_response("sha256:source"),
     ]
     ctx = context(tmp_path, command=command)
     podman.tag(IMAGE, ["localhost/one:latest", "localhost/one:latest"])
-    assert len(command.calls) == 3
+    assert len(command.calls) == 2
     assert ctx.changes == []
 
     command = FakeCommandRunner()
@@ -368,19 +389,20 @@ def test_tag_scenarios(tmp_path):
         podman.tag(IMAGE, "localhost/target:latest")
 
     command = FakeCommandRunner()
-    command.responses = [response(0, "sha256:source\n"), response(125, stderr="storage error")]
+    command.responses = [image_id_response("sha256:source"), response(125, stderr="storage error")]
     context(tmp_path, command=command)
-    with pytest.raises(TaskFailed, match="could not check image"):
+    with pytest.raises(TaskFailed, match="could not inspect image"):
         podman.tag(IMAGE, "localhost/target:latest")
 
 
 def test_container_started_scenarios(tmp_path):
-    # Missing container: create then start.
+    # Missing container: create (stamped with the config hash) then start.
     command = FakeCommandRunner()
     command.responses = [
         missing_container(),
+        image_id_response(),
         response(0),
-        response(0, "running\n"),
+        response(0, "created\n"),
         response(0),
         response(0, "running\n"),
     ]
@@ -388,7 +410,8 @@ def test_container_started_scenarios(tmp_path):
     podman.container(CONTAINER, image=IMAGE)
     assert argvs(command) == [
         [PODMAN, "container", "inspect", "--format", "{{.State.Status}}", CONTAINER],
-        [PODMAN, "create", "--name", CONTAINER, IMAGE],
+        [PODMAN, "image", "inspect", "--format", "{{.Id}}", IMAGE],
+        [PODMAN, "create", "--name", CONTAINER, f"--label={CONFIG_HASH_LABEL}={desired_digest()}", IMAGE],
         [PODMAN, "container", "inspect", "--format", "{{.State.Status}}", CONTAINER],
         [PODMAN, "start", CONTAINER],
         [PODMAN, "container", "inspect", "--format", "{{.State.Status}}", CONTAINER],
@@ -399,7 +422,7 @@ def test_container_started_scenarios(tmp_path):
     assert ctx.changes[0].action == "podman.container"
     assert call_data(ctx.changes[0])["actions"] == ["create", "start"]
 
-    # Existing stopped container: start it.
+    # Existing stopped container without an image: start it, no drift check.
     command = FakeCommandRunner()
     command.responses = [response(0, "exited\n"), response(0), response(0, "running\n")]
     ctx = context(tmp_path, command=command)
@@ -418,17 +441,30 @@ def test_container_started_scenarios(tmp_path):
 
 def test_container_present_scenarios(tmp_path):
     command = FakeCommandRunner()
-    command.responses = [missing_container(), response(0), response(0, "created\n")]
+    command.responses = [missing_container(), image_id_response(), response(0), response(0, "created\n")]
     ctx = context(tmp_path, command=command)
     podman.container(CONTAINER, state="present", image=IMAGE)
     assert [change.summary for change in ctx.changes] == [f"create container {CONTAINER}"]
-    assert argvs(command)[1] == [PODMAN, "create", "--name", CONTAINER, IMAGE]
+    assert argvs(command)[2] == [
+        PODMAN,
+        "create",
+        "--name",
+        CONTAINER,
+        f"--label={CONFIG_HASH_LABEL}={desired_digest()}",
+        IMAGE,
+    ]
 
+    # Existing container with a matching config hash: no-op.
     command = FakeCommandRunner()
-    command.responses = [response(0, "created\n")]
+    command.responses = [
+        response(0, "created\n"),
+        image_id_response(),
+        labels_response(desired_digest()),
+    ]
     ctx = context(tmp_path, command=command)
     podman.container(CONTAINER, state="present", image=IMAGE)
     assert ctx.changes == []
+    assert len(command.calls) == 3
 
 
 def test_container_stopped_scenarios(tmp_path):
@@ -473,6 +509,7 @@ def test_container_recreate_scenarios(tmp_path):
     command = FakeCommandRunner()
     command.responses = [
         response(0, "running\n"),
+        image_id_response(),
         response(0),
         missing_container(),
         response(0),
@@ -486,35 +523,47 @@ def test_container_recreate_scenarios(tmp_path):
         f"remove container {CONTAINER}; create container {CONTAINER}; start container {CONTAINER}",
     ]
     assert call_data(ctx.changes[0])["actions"] == ["remove", "create", "start"]
+    assert argvs(command)[4] == [
+        PODMAN,
+        "create",
+        "--name",
+        CONTAINER,
+        f"--label={CONFIG_HASH_LABEL}={desired_digest()}",
+        IMAGE,
+    ]
 
     ctx = context(tmp_path)
     with pytest.raises(TaskFailed, match="recreate is only supported"):
         podman.container(CONTAINER, state="stopped", image=IMAGE, recreate=True)
     with pytest.raises(TaskFailed, match="recreate is only supported"):
         podman.container(CONTAINER, state="absent", image=IMAGE, recreate=True)
+    with pytest.raises(TaskFailed, match="image is required when recreate"):
+        podman.container(CONTAINER, recreate=True)
 
 
 def test_container_options_and_command_encoding(tmp_path):
     command = FakeCommandRunner()
-    command.responses = [missing_container(), response(0), response(0, "created\n")]
+    command.responses = [missing_container(), image_id_response(), response(0), response(0, "created\n")]
     context(tmp_path, command=command)
 
+    options = {
+        "publish": "8080:80",
+        "env": ["FOO=bar", "BAZ=qux"],
+        "label": {"app": "web"},
+        "read_only": True,
+        "rm": False,
+        "stop_timeout": 10,
+    }
     podman.container(
         CONTAINER,
         state="present",
         image=IMAGE,
         command="sh -c 'echo hello world'",
-        options={
-            "publish": "8080:80",
-            "env": ["FOO=bar", "BAZ=qux"],
-            "label": {"app": "web"},
-            "read_only": True,
-            "rm": False,
-            "stop_timeout": 10,
-        },
+        options=options,
     )
 
-    assert argvs(command)[1] == [
+    digest = desired_digest(command="sh -c 'echo hello world'", options=options)
+    assert argvs(command)[2] == [
         PODMAN,
         "create",
         "--name",
@@ -526,6 +575,7 @@ def test_container_options_and_command_encoding(tmp_path):
         "--read-only",
         "--rm=false",
         "--stop-timeout=10",
+        f"--label={CONFIG_HASH_LABEL}={digest}",
         IMAGE,
         "sh",
         "-c",
@@ -534,10 +584,11 @@ def test_container_options_and_command_encoding(tmp_path):
 
     # Sequence commands are preserved verbatim.
     command = FakeCommandRunner()
-    command.responses = [missing_container(), response(0), response(0, "created\n")]
+    command.responses = [missing_container(), image_id_response(), response(0), response(0, "created\n")]
     context(tmp_path, command=command)
     podman.container(CONTAINER, state="present", image=IMAGE, command=["/init", "exit"])
-    assert argvs(command)[1][-2:] == ["/init", "exit"]
+    assert argvs(command)[2][-2:] == ["/init", "exit"]
+    assert f"--label={CONFIG_HASH_LABEL}={desired_digest(command=['/init', 'exit'])}" in argvs(command)[2]
 
 
 def test_container_inspect_failures(tmp_path):
@@ -556,7 +607,7 @@ def test_container_inspect_failures(tmp_path):
 
 def test_container_verification_failures_are_reported(tmp_path):
     create = FakeCommandRunner()
-    create.responses = [missing_container(), response(0), missing_container()]
+    create.responses = [missing_container(), image_id_response(), response(0), missing_container()]
     with pytest.raises(TaskFailed, match="missing after create"):
         context(tmp_path, command=create)
         podman.container(CONTAINER, image=IMAGE)
@@ -564,6 +615,7 @@ def test_container_verification_failures_are_reported(tmp_path):
     start = FakeCommandRunner()
     start.responses = [
         missing_container(),
+        image_id_response(),
         response(0),
         response(0, "created\n"),
         response(0),
@@ -592,6 +644,7 @@ def test_container_verification_failures_are_reported(tmp_path):
     command = FakeCommandRunner()
     command.responses = [
         missing_container(),
+        image_id_response(),
         response(0),
         response(0, "created\n"),
         response(0),
@@ -604,6 +657,7 @@ def test_container_verification_failures_are_reported(tmp_path):
     command = FakeCommandRunner()
     command.responses = [
         missing_container(),
+        image_id_response(),
         response(0),
         response(0, "created\n"),
         response(0),
@@ -612,6 +666,346 @@ def test_container_verification_failures_are_reported(tmp_path):
     context(tmp_path, command=command)
     with pytest.raises(TaskFailed, match="missing after start"):
         podman.container(CONTAINER, image=IMAGE)
+
+
+def test_container_drift_recreates_on_config_change(tmp_path):
+    # A changed command invalidates the stamped hash.
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "running\n"),
+        image_id_response(),
+        labels_response(desired_digest()),
+        response(0),
+        missing_container(),
+        response(0),
+        response(0, "created\n"),
+        response(0),
+        response(0, "running\n"),
+    ]
+    ctx = context(tmp_path, command=command)
+    podman.container(CONTAINER, image=IMAGE, command=["/init", "serve"])
+    assert call_data(ctx.changes[0])["actions"] == ["remove", "create", "start"]
+    assert argvs(command)[5] == [
+        PODMAN,
+        "create",
+        "--name",
+        CONTAINER,
+        f"--label={CONFIG_HASH_LABEL}={desired_digest(command=['/init', 'serve'])}",
+        IMAGE,
+        "/init",
+        "serve",
+    ]
+
+    # Changed options invalidate the stamped hash.
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "running\n"),
+        image_id_response(),
+        labels_response(desired_digest()),
+        response(0),
+        missing_container(),
+        response(0),
+        response(0, "created\n"),
+    ]
+    ctx = context(tmp_path, command=command)
+    podman.container(CONTAINER, state="present", image=IMAGE, options={"env": ["FOO=bar"]})
+    assert call_data(ctx.changes[0])["actions"] == ["remove", "create"]
+    assert f"--label={CONFIG_HASH_LABEL}={desired_digest(options={'env': ['FOO=bar']})}" in argvs(command)[5]
+
+
+def test_container_drift_recreates_on_image_repoint(tmp_path):
+    # The tag now resolves to a different image ID than the stamped hash.
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "running\n"),
+        image_id_response("sha256:newimageid"),
+        labels_response(desired_digest(image_id="sha256:oldimageid")),
+        response(0),
+        missing_container(),
+        response(0),
+        response(0, "created\n"),
+        response(0),
+        response(0, "running\n"),
+    ]
+    ctx = context(tmp_path, command=command)
+    podman.container(CONTAINER, image=IMAGE)
+    assert call_data(ctx.changes[0])["actions"] == ["remove", "create", "start"]
+    assert f"--label={CONFIG_HASH_LABEL}={desired_digest(image_id='sha256:newimageid')}" in argvs(command)[5]
+
+
+def test_container_matching_hash_skips_recreate(tmp_path):
+    # Running container with unchanged config: only the drift probes run.
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "running\n"),
+        image_id_response(),
+        labels_response(desired_digest()),
+    ]
+    ctx = context(tmp_path, command=command)
+    podman.container(CONTAINER, image=IMAGE)
+    assert ctx.changes == []
+    assert len(command.calls) == 3
+
+    # Stopped container with unchanged config: started without recreating.
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "exited\n"),
+        image_id_response(),
+        labels_response(desired_digest()),
+        response(0),
+        response(0, "running\n"),
+    ]
+    ctx = context(tmp_path, command=command)
+    podman.container(CONTAINER, image=IMAGE)
+    assert call_data(ctx.changes[0])["actions"] == ["start"]
+    assert argvs(command)[3] == [PODMAN, "start", CONTAINER]
+
+
+def test_container_unmanaged_container_is_adopted(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "running\n"),
+        image_id_response(),
+        response(0, "null\n"),
+        response(0),
+        missing_container(),
+        response(0),
+        response(0, "created\n"),
+        response(0),
+        response(0, "running\n"),
+    ]
+    ctx = context(tmp_path, command=command)
+    podman.container(CONTAINER, image=IMAGE)
+    assert call_data(ctx.changes[0])["actions"] == ["remove", "create", "start"]
+    assert any(f"no {CONFIG_HASH_LABEL} label" in note for note in ctx.notes)
+    assert f"--label={CONFIG_HASH_LABEL}={desired_digest()}" in argvs(command)[5]
+
+
+def test_container_recreate_forces_despite_matching_hash(tmp_path):
+    # The force path never consults the stored label.
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "running\n"),
+        image_id_response(),
+        response(0),
+        missing_container(),
+        response(0),
+        response(0, "created\n"),
+        response(0),
+        response(0, "running\n"),
+    ]
+    ctx = context(tmp_path, command=command)
+    podman.container(CONTAINER, image=IMAGE, recreate=True)
+    assert call_data(ctx.changes[0])["actions"] == ["remove", "create", "start"]
+    assert all("{{json .Config.Labels}}" not in argv for argv in argvs(command))
+
+
+def test_container_dry_run_reports_drift_without_mutating(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "running\n"),
+        image_id_response(),
+        labels_response(desired_digest(command=["/other"])),
+    ]
+    ctx = context(tmp_path, dry_run=True, command=command)
+    podman.container(CONTAINER, image=IMAGE)
+    assert call_data(ctx.changes[0])["actions"] == ["remove", "create", "start"]
+    assert argvs(command) == [
+        [PODMAN, "container", "inspect", "--format", "{{.State.Status}}", CONTAINER],
+        [PODMAN, "image", "inspect", "--format", "{{.Id}}", IMAGE],
+        [PODMAN, "container", "inspect", "--format", "{{json .Config.Labels}}", CONTAINER],
+    ]
+
+
+def test_container_dry_run_matching_hash_records_no_change(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "running\n"),
+        image_id_response(),
+        labels_response(desired_digest()),
+    ]
+    ctx = context(tmp_path, dry_run=True, command=command)
+    podman.container(CONTAINER, image=IMAGE)
+    assert ctx.changes == []
+    assert len(command.calls) == 3
+
+
+def test_container_unresolvable_image_fails_before_mutation(tmp_path):
+    # Drift path: the image is resolved before any removal.
+    command = FakeCommandRunner()
+    command.responses = [response(0, "running\n"), missing_image()]
+    context(tmp_path, command=command)
+    with pytest.raises(TaskFailed, match="could not inspect image"):
+        podman.container(CONTAINER, image=IMAGE)
+    assert argvs(command) == [
+        [PODMAN, "container", "inspect", "--format", "{{.State.Status}}", CONTAINER],
+        [PODMAN, "image", "inspect", "--format", "{{.Id}}", IMAGE],
+    ]
+
+    # Force path: same fail-fast before the removal.
+    command = FakeCommandRunner()
+    command.responses = [response(0, "running\n"), missing_image()]
+    context(tmp_path, command=command)
+    with pytest.raises(TaskFailed, match="could not inspect image"):
+        podman.container(CONTAINER, image=IMAGE, recreate=True)
+    assert len(command.calls) == 2
+
+    # Fresh create: fails before the create command.
+    command = FakeCommandRunner()
+    command.responses = [missing_container(), missing_image()]
+    context(tmp_path, command=command)
+    with pytest.raises(TaskFailed, match="could not inspect image"):
+        podman.container(CONTAINER, image=IMAGE)
+    assert len(command.calls) == 2
+
+
+def test_container_dry_run_unresolvable_image_degrades_to_note(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(0, "running\n"), missing_image()]
+    ctx = context(tmp_path, dry_run=True, command=command)
+    podman.container(CONTAINER, image=IMAGE)
+    assert call_data(ctx.changes[0])["actions"] == ["remove", "create", "start"]
+    assert any("cannot verify drift" in note for note in ctx.notes)
+    assert argvs(command) == [
+        [PODMAN, "container", "inspect", "--format", "{{.State.Status}}", CONTAINER],
+        [PODMAN, "image", "inspect", "--format", "{{.Id}}", IMAGE],
+    ]
+
+
+def test_container_rejects_reserved_hash_label(tmp_path):
+    context(tmp_path)
+    with pytest.raises(TaskFailed, match="reserved label"):
+        podman.container(CONTAINER, image=IMAGE, options={"label": {CONFIG_HASH_LABEL: "abc"}})
+    with pytest.raises(TaskFailed, match="reserved label"):
+        podman.container(CONTAINER, image=IMAGE, options={"label": f"{CONFIG_HASH_LABEL}=abc"})
+
+
+def test_container_run_twice_converges(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [
+        # First run: create and start.
+        missing_container(),
+        image_id_response(),
+        response(0),
+        response(0, "created\n"),
+        response(0),
+        response(0, "running\n"),
+        # Second run: status probe, memoized image ID, matching label.
+        response(0, "running\n"),
+        labels_response(desired_digest()),
+    ]
+    ctx = context(tmp_path, command=command)
+    podman.container(CONTAINER, image=IMAGE)
+    podman.container(CONTAINER, image=IMAGE)
+    assert len(ctx.changes) == 1
+    assert len(command.calls) == 8
+
+
+def test_container_without_image_skips_drift_check(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(0, "created\n")]
+    ctx = context(tmp_path, command=command)
+    podman.container(CONTAINER, state="present", options={"env": ["A=1"]})
+    assert ctx.changes == []
+    assert len(command.calls) == 1
+
+
+def test_container_stopped_and_absent_skip_drift_check(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(0, "running\n"), response(0), response(0, "exited\n")]
+    context(tmp_path, command=command)
+    podman.container(CONTAINER, state="stopped", image=IMAGE, options={"env": ["A=1"]})
+    assert argvs(command) == [
+        [PODMAN, "container", "inspect", "--format", "{{.State.Status}}", CONTAINER],
+        [PODMAN, "stop", CONTAINER],
+        [PODMAN, "container", "inspect", "--format", "{{.State.Status}}", CONTAINER],
+    ]
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, "running\n"), response(0), missing_container()]
+    context(tmp_path, command=command)
+    podman.container(CONTAINER, state="absent", image=IMAGE)
+    assert argvs(command)[1] == [PODMAN, "rm", "--force", CONTAINER]
+    assert len(command.calls) == 3
+
+
+def test_config_hash_stability():
+    base = config_hash(
+        image_id="sha256:a",
+        command=["/init"],
+        option_tokens=["--env=A=1", "--publish=80:80"],
+        stop_timeout=10,
+    )
+    # Token order does not affect the digest.
+    assert (
+        config_hash(
+            image_id="sha256:a",
+            command=["/init"],
+            option_tokens=["--publish=80:80", "--env=A=1"],
+            stop_timeout=10,
+        )
+        == base
+    )
+    # Option mapping order does not affect the digest.
+    assert (
+        desired_digest(
+            image_id="sha256:a",
+            command=["/init"],
+            options={"publish": "80:80", "env": ["A=1"]},
+            stop_timeout=10,
+        )
+        == base
+    )
+    assert (
+        desired_digest(
+            image_id="sha256:a",
+            command=["/init"],
+            options={"env": ["A=1"], "publish": "80:80"},
+            stop_timeout=10,
+        )
+        == base
+    )
+    # Underscore and dash key spellings encode identically.
+    assert desired_digest(options={"read_only": True}) == desired_digest(options={"read-only": True})
+    # Sequence order is hash-neutral.
+    assert desired_digest(options={"env": ["A=1", "B=2"]}) == desired_digest(options={"env": ["B=2", "A=1"]})
+    # Any real change alters the digest.
+    assert (
+        config_hash(
+            image_id="sha256:b",
+            command=["/init"],
+            option_tokens=["--env=A=1", "--publish=80:80"],
+            stop_timeout=10,
+        )
+        != base
+    )
+    assert (
+        config_hash(
+            image_id="sha256:a",
+            command=["/init", "serve"],
+            option_tokens=["--env=A=1", "--publish=80:80"],
+            stop_timeout=10,
+        )
+        != base
+    )
+    assert (
+        config_hash(
+            image_id="sha256:a",
+            command=["/init"],
+            option_tokens=["--env=A=2", "--publish=80:80"],
+            stop_timeout=10,
+        )
+        != base
+    )
+    assert (
+        config_hash(
+            image_id="sha256:a",
+            command=["/init"],
+            option_tokens=["--env=A=1", "--publish=80:80"],
+            stop_timeout=None,
+        )
+        != base
+    )
 
 
 def test_registry_write_scenarios(tmp_path):

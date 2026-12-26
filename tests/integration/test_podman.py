@@ -516,6 +516,146 @@ def test_container_recreate_replaces_container(tmp_path: Path) -> None:
     assert container_status(name) == "running"
 
 
+def test_container_drift_converges(tmp_path: Path) -> None:
+    name = unique()
+
+    def source(mode: str, expected_changes: int) -> str:
+        return f"""
+        from kitup.modules import podman
+
+        @task("manage container")
+        def manage_container():
+            podman.container({name!r}, image={BASE_IMAGE!r}, options={{"env": ["MODE={mode}"]}})
+            assert len(ctx.changes) == {expected_changes}
+        """
+
+    # Create, then converge within the same run.
+    create_source = f"""
+    from kitup.modules import podman
+
+    @task("create container")
+    def create_container():
+        podman.container({name!r}, image={BASE_IMAGE!r}, options={{"env": ["MODE=a"]}})
+        assert len(ctx.changes) == 1
+        podman.container({name!r}, image={BASE_IMAGE!r}, options={{"env": ["MODE=a"]}})
+        assert len(ctx.changes) == 1
+    """
+    assert apply_bundle(tmp_path, "container_drift_create", create_source) == 0
+    first_id = container_id(name)
+
+    # Unchanged config in a later run: no recreation.
+    assert apply_bundle(tmp_path, "container_drift_noop", source("a", 0)) == 0
+    assert container_id(name) == first_id
+
+    # Changed options drift: the container is recreated with the new env.
+    assert apply_bundle(tmp_path, "container_drift_change", source("b", 1)) == 0
+    drifted_id = container_id(name)
+    assert drifted_id != first_id
+    environment = podman("container", "inspect", "--format", "{{json .Config.Env}}", name).stdout
+    assert "MODE=b" in environment
+
+    # The recreated container converges on re-run.
+    assert apply_bundle(tmp_path, "container_drift_noop_b", source("b", 0)) == 0
+    assert container_id(name) == drifted_id
+
+
+def test_container_drift_on_image_retag(tmp_path: Path) -> None:
+    name = unique()
+    image = f"localhost/{unique()}:latest"
+    podman("tag", BASE_IMAGE, image)
+    source = f"""
+    from kitup.modules import podman
+
+    @task("manage container")
+    def manage_container():
+        podman.container({name!r}, image={image!r})
+        assert len(ctx.changes) == 1
+    """
+    assert apply_bundle(tmp_path, "container_retag_create", source) == 0
+    first_id = container_id(name)
+
+    # Repoint the tag at a different image ID.
+    variant = f"localhost/{unique()}:latest"
+    context_dir = tmp_path / "drift-build"
+    context_dir.mkdir()
+    (context_dir / "Containerfile").write_text(f"FROM {BASE_IMAGE}\nLABEL kitup.drift=1\n")
+    podman("build", "-t", variant, str(context_dir))
+    podman("tag", variant, image)
+
+    assert apply_bundle(tmp_path, "container_retag_drift", source) == 0
+    assert container_id(name) != first_id
+    assert podman("container", "inspect", "--format", "{{.Image}}", name).stdout.strip() == image_id(variant)
+
+
+def test_container_adopts_foreign_container(tmp_path: Path) -> None:
+    name = unique()
+    start_fixture_container(name)
+    first_id = container_id(name)
+
+    source = f"""
+    from kitup.modules import podman
+
+    @task("manage container")
+    def manage_container():
+        podman.container({name!r}, image={BASE_IMAGE!r})
+        assert len(ctx.changes) == 1
+    """
+    # A container without the config hash label is adopted by recreating it.
+    assert apply_bundle(tmp_path, "container_adopt", source) == 0
+    assert container_id(name) != first_id
+    labels = podman("container", "inspect", "--format", "{{json .Config.Labels}}", name).stdout
+    assert "io.kitup.hash" in labels
+
+    # The adopted container converges on re-run.
+    noop_source = f"""
+    from kitup.modules import podman
+
+    @task("manage container")
+    def manage_container():
+        podman.container({name!r}, image={BASE_IMAGE!r})
+        assert len(ctx.changes) == 0
+    """
+    assert apply_bundle(tmp_path, "container_adopt_noop", noop_source) == 0
+
+
+def test_container_recreate_forces_with_matching_hash(tmp_path: Path) -> None:
+    name = unique()
+    source = f"""
+    from kitup.modules import podman
+
+    @task("manage container")
+    def manage_container():
+        podman.container({name!r}, image={BASE_IMAGE!r})
+        assert len(ctx.changes) == 1
+    """
+    assert apply_bundle(tmp_path, "container_force_create", source) == 0
+    first_id = container_id(name)
+
+    noop_source = f"""
+    from kitup.modules import podman
+
+    @task("manage container")
+    def manage_container():
+        podman.container({name!r}, image={BASE_IMAGE!r})
+        assert len(ctx.changes) == 0
+    """
+    assert apply_bundle(tmp_path, "container_force_noop", noop_source) == 0
+    assert container_id(name) == first_id
+
+    # recreate=True forces recreation even though the config hash matches.
+    force_source = f"""
+    from kitup.modules import podman
+
+    @task("force container")
+    def force_container():
+        podman.container({name!r}, image={BASE_IMAGE!r}, recreate=True)
+        assert len(ctx.changes) == 1
+    """
+    assert apply_bundle(tmp_path, "container_force", force_source) == 0
+    assert container_id(name) != first_id
+    assert container_status(name) == "running"
+
+
 def test_registry_system_scope(tmp_path: Path) -> None:
     name = unique()
     path = SYSTEM_REGISTRY_DIR / f"{name}.conf"

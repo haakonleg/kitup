@@ -1,12 +1,16 @@
 """Shared types, validation, and command helpers for the Podman modules."""
 
+import hashlib
+import json
 import re
 import shlex
+import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 from ..._utils.executables import require_command
+from ..._utils.paths import expand_path
 from ..._utils.validation import normalize_strings, require_success, require_text, require_texts, unique_strings
 from ...context import TaskContext
 from ...errors import TaskFailed
@@ -17,6 +21,7 @@ type PodmanOption = str | int | float | bool | Sequence[str | int | float] | Map
 
 PULL_POLICIES: Final[tuple[PullPolicy, ...]] = ("missing", "always", "never")
 CONTAINER_STATES: Final[tuple[ContainerState, ...]] = ("present", "started", "stopped", "absent")
+CONFIG_HASH_LABEL: Final = "io.kitup.hash"
 RESTART_POLICIES: Final[tuple[str, ...]] = (
     "no",
     "on-success",
@@ -30,6 +35,7 @@ CONTAINER_STATUSES: Final[frozenset[str]] = frozenset(
     {"created", "initialized", "running", "stopped", "exited", "paused", "removing", "stopping"}
 )
 _CONTAINER_MISSING_MARKERS: Final[tuple[str, ...]] = ("no such container", "no container with name or id")
+_IMAGE_MISSING_MARKERS: Final[tuple[str, ...]] = ("image not known", "no such image")
 IMAGE_TRANSPORTS: Final[tuple[str, ...]] = (
     "containers-storage:",
     "dir:",
@@ -71,6 +77,13 @@ def default_dir(scope: str, system_path: str, user_subpath: Path) -> Path:
     return Path.home() / user_subpath
 
 
+def resolve_dest(dest: str | Path | None, *, scope: str, system_path: str, user_subpath: Path) -> Path:
+    """Return the explicit destination or the scope's default directory."""
+    if dest is not None:
+        return expand_path(dest, error=TaskFailed)
+    return default_dir(scope, system_path, user_subpath)
+
+
 def option_args(options: Mapping[str, PodmanOption] | None) -> list[str]:
     """Encode a Podman option mapping as command-line arguments."""
     if options is None:
@@ -109,6 +122,11 @@ def is_transport_reference(name: str) -> bool:
     return name.startswith(IMAGE_TRANSPORTS)
 
 
+def _is_missing(result: subprocess.CompletedProcess[str], markers: tuple[str, ...]) -> bool:
+    """Return whether a failed inspect probe reports a missing resource."""
+    return result.returncode == 125 and any(marker in result.stderr.lower() for marker in markers)
+
+
 def image_exists(ctx: TaskContext, podman_command: str, name: str, *, sudo: bool) -> bool:
     """Return whether an image exists locally."""
     result = ctx.probe(podman_command, "image", "exists", name, sudo=sudo)
@@ -127,20 +145,38 @@ def image_id(ctx: TaskContext, podman_command: str, name: str, *, sudo: bool) ->
 
 def image_id_or_none(ctx: TaskContext, podman_command: str, name: str, *, sudo: bool) -> str | None:
     """Return an image ID, or ``None`` when the image is missing."""
-    if not image_exists(ctx, podman_command, name, sudo=sudo):
-        return None
-    return image_id(ctx, podman_command, name, sudo=sudo)
+    result = ctx.probe(podman_command, "image", "inspect", "--format", "{{.Id}}", name, sudo=sudo)
+    if result.returncode != 0:
+        if _is_missing(result, _IMAGE_MISSING_MARKERS):
+            return None
+        require_success(result, f"could not inspect image: {name}")
+    return result.stdout.strip()
 
 
 def container_status(ctx: TaskContext, podman_command: str, name: str, *, sudo: bool) -> str | None:
     """Return a container status, or ``None`` when it does not exist."""
     result = ctx.probe(podman_command, "container", "inspect", "--format", "{{.State.Status}}", name, sudo=sudo)
     if result.returncode != 0:
-        missing = any(marker in result.stderr.lower() for marker in _CONTAINER_MISSING_MARKERS)
-        if result.returncode == 125 and missing:
+        if _is_missing(result, _CONTAINER_MISSING_MARKERS):
             return None
         require_success(result, f"could not inspect container: {name}")
     return result.stdout.strip()
+
+
+def container_labels(ctx: TaskContext, podman_command: str, name: str, *, sudo: bool) -> dict[str, str]:
+    """Return a container's labels, or an empty mapping when it does not exist."""
+    result = ctx.probe(podman_command, "container", "inspect", "--format", "{{json .Config.Labels}}", name, sudo=sudo)
+    if result.returncode != 0:
+        if _is_missing(result, _CONTAINER_MISSING_MARKERS):
+            return {}
+        require_success(result, f"could not inspect container: {name}")
+    text = result.stdout.strip()
+    if not text or text == "null":
+        return {}
+    parsed: Any = json.loads(text)
+    if not isinstance(parsed, dict):
+        raise TaskFailed(f"unexpected labels in inspect output for container: {name}")
+    return {str(key): str(value) for key, value in parsed.items()}
 
 
 def command_parts(command: str | Sequence[str] | None, *, label: str, split_string: bool) -> list[str] | None:
@@ -166,6 +202,30 @@ def command_parts(command: str | Sequence[str] | None, *, label: str, split_stri
 def container_command(command: str | Sequence[str] | None) -> list[str]:
     """Normalize a container command into an argv list."""
     return command_parts(command, label="container command", split_string=True) or []
+
+
+def require_unreserved_labels(option_tokens: Sequence[str]) -> None:
+    """Reject option tokens that set the reserved kitup config hash label."""
+    prefix = f"--label={CONFIG_HASH_LABEL}="
+    for token in option_tokens:
+        if token.startswith(prefix):
+            raise TaskFailed(f"options must not set the reserved label {CONFIG_HASH_LABEL}")
+
+
+def config_hash(*, image_id: str, command: list[str], option_tokens: list[str], stop_timeout: int | None) -> str:
+    """Return a stable digest of the desired container configuration.
+
+    Built from the same encoded tokens as the create argv, so any config
+    change changes the digest.
+    """
+    payload = {
+        "image": image_id,
+        "command": command,
+        "options": sorted(option_tokens),
+        "stop_timeout": stop_timeout,
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def build_arg_args(build_args: Mapping[str, str | int | float] | None) -> list[str]:

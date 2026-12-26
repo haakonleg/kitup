@@ -5,7 +5,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..._utils import file_actions
-from ..._utils.paths import expand_path
 from ..._utils.validation import normalize_mode, require_non_negative_int, require_scope, require_text
 from ...context import current_context
 from ...errors import TaskFailed
@@ -15,10 +14,10 @@ from .common import (
     QUADLET_KEY,
     PodmanOption,
     command_parts,
-    default_dir,
     option_args,
     require_object_name,
     require_unit_name,
+    resolve_dest,
 )
 
 
@@ -57,14 +56,8 @@ def quadlet(
             require_unit_name(target, "quadlet install_target")
 
     sudo = scope == "system"
-    destination = (
-        expand_path(dest, error=TaskFailed)
-        if dest is not None
-        else default_dir(
-            scope,
-            "/etc/containers/systemd",
-            Path(".config/containers/systemd"),
-        )
+    destination = resolve_dest(
+        dest, scope=scope, system_path="/etc/containers/systemd", user_subpath=Path(".config/containers/systemd")
     )
     path = destination / f"{name}.container"
 
