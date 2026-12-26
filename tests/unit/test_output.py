@@ -205,6 +205,162 @@ def test_bundle_headers_and_rollups():
     assert "↳ base: 2 would change, 1 ok — 1.6 s" in dry_run.getvalue()
 
 
+def test_task_name_with_escape_sequences_is_sanitized():
+    stream = StringIO()
+    output = Output(stream, no_color=True)
+    malicious_name = "Task\x1b[31mRED\x1b[0m"
+    output.task(make_result(name=malicious_name, status=Status.OK))
+
+    text = stream.getvalue()
+    assert "\x1b" not in text
+    assert "Task[31mRED[0m" in text
+
+
+def test_task_detail_with_escape_sequences_is_sanitized():
+    stream = StringIO()
+    output = Output(stream, no_color=True)
+    output.task(make_result(status=Status.SKIPPED, detail="skip\x1b[2J\x1b[H"))
+
+    text = stream.getvalue()
+    assert "\x1b" not in text
+    assert "skip[2J[H" in text
+
+
+def test_call_summary_with_escape_sequences_is_sanitized():
+    stream = StringIO()
+    output = Output(stream, no_color=True)
+    calls = (CallResult(action="files.file", changed=True, summary="write\x1b]52;c;SGVsbG8=\x07 /a"),)
+    output.task(make_result(status=Status.CHANGED, calls=calls))
+
+    text = stream.getvalue()
+    assert "\x1b" not in text
+    assert "write]52;c;SGVsbG8= /a" in text
+
+
+def test_call_action_with_escape_sequences_is_sanitized():
+    stream = TtyStream()
+    output = Output(stream)
+    calls = (CallResult(action="files\x1b[31m.file", changed=True, summary="write /a"),)
+    output.task(make_result(status=Status.CHANGED, calls=calls))
+
+    text = stream.getvalue()
+    # The action is painted with _DIM, so kitup's own ESC codes are present.
+    # But the injected \x1b byte inside the action text must be stripped.
+    assert "files\x1b[31m.file" not in text
+    assert "files[31m.file" in text
+
+
+def test_diff_context_line_with_escape_sequences_is_sanitized():
+    stream = StringIO()
+    output = Output(stream, no_color=True)
+    diffs = ("--- a", "+++ b", "@@ -1 +1 @@", "-old", "+new", "context\x1b[31m line")
+    output.task(make_result(status=Status.CHANGED, diffs=diffs))
+
+    text = stream.getvalue()
+    assert "\x1b" not in text
+    assert "context[31m line" in text
+
+
+def test_failure_stdout_with_escape_sequences_is_sanitized():
+    stream = StringIO()
+    output = Output(stream, no_color=True)
+    error = TaskFailed("boom", stdout="line1\x1b[2J\x1b[H\nline2\x1b]52;c;SGVsbG8=\x07")
+    result = make_result(status=Status.FAILED, detail="boom", error=error)
+    output.failure(result)
+
+    text = stream.getvalue()
+    assert "\x1b" not in text
+    assert "line1[2J[H" in text
+    assert "line2]52;c;SGVsbG8=" in text
+
+
+def test_failure_stderr_with_escape_sequences_is_sanitized():
+    stream = StringIO()
+    output = Output(stream, no_color=True)
+    error = TaskFailed("boom", stderr="error\x1b[31m output")
+    result = make_result(status=Status.FAILED, detail="boom", error=error)
+    output.failure(result)
+
+    text = stream.getvalue()
+    assert "\x1b" not in text
+    assert "error[31m output" in text
+
+
+def test_command_output_with_escape_sequences_is_sanitized():
+    stream = StringIO()
+    output = Output(stream, no_color=True, verbose=True)
+    output.command(["tool", "--flag"], 0.1, 0, stdout="out\x1b[2J", stderr="err\x1b[31m")
+
+    text = stream.getvalue()
+    assert "\x1b" not in text
+    assert "out[2J" in text
+    assert "err[31m" in text
+
+
+def test_bundle_description_with_escape_sequences_is_sanitized():
+    stream = StringIO()
+    output = Output(stream, no_color=True)
+    bundle = make_bundle(description="Core\x1b[31m packages")
+    output.bundle_plan_header(bundle, verbose=True)
+
+    text = stream.getvalue()
+    assert "\x1b" not in text
+    assert "Core[31m packages" in text
+
+
+def test_bundle_name_with_escape_sequences_is_sanitized():
+    stream = StringIO()
+    output = Output(stream, no_color=True)
+    bundle = make_bundle(name="Base\x1b[2J system")
+    output.bundle_plan_header(bundle, verbose=True)
+
+    text = stream.getvalue()
+    assert "\x1b" not in text
+    assert "Base[2J system" in text
+
+
+def test_warning_message_with_escape_sequences_is_sanitized():
+    stream = StringIO()
+    stderr = StringIO()
+    output = Output(stream, no_color=True, stderr=stderr)
+    output.warning("careful\x1b[2J")
+
+    text = stderr.getvalue()
+    assert "\x1b" not in text
+    assert "careful[2J" in text
+
+
+def test_error_message_with_escape_sequences_is_sanitized():
+    stream = StringIO()
+    stderr = StringIO()
+    output = Output(stream, no_color=True, stderr=stderr)
+    output.error("broken\x1b]52;c;SGVsbG8=\x07")
+
+    text = stderr.getvalue()
+    assert "\x1b" not in text
+    assert "broken]52;c;SGVsbG8=" in text
+
+
+def test_aborted_task_name_with_escape_sequences_is_sanitized():
+    stream = StringIO()
+    output = Output(stream, no_color=True)
+    output.aborted("Task\x1b[31m", 3)
+
+    text = stream.getvalue()
+    assert "\x1b" not in text
+    assert "Task[31m" in text
+
+
+def test_fit_task_names_uses_sanitized_length():
+    stream = StringIO()
+    output = Output(stream, no_color=True)
+    # Name with many control chars: sanitized length is shorter
+    output.fit_task_names(["short", "very\x00\x01\x02\x03long\x04\x05name"])
+    # The sanitized name "verylongname" is 12 chars, "short" is 5.
+    # name_width should be based on 12 + NAME_GAP, not the raw length.
+    assert output.name_width == max(44, 44, 12 + 4)
+
+
 def test_summary_and_failure_blocks():
     plain = StringIO()
     Output(plain, no_color=True).summary({Status.OK: 2}, 1.2)

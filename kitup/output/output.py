@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from typing import Any, Final, TextIO
 
 from .. import PACKAGE_NAME, __version__
-from .._utils.text import truncate
+from .._utils.text import strip_controls, truncate
 from ..registry import Bundle
 from ..results import Status, TaskResult
 from .animation import Animation
@@ -105,6 +105,7 @@ class Output:
         self._interactive_depth = 0
 
     def _paint(self, text: str, code: str, *, stderr: bool = False) -> str:
+        text = strip_controls(text)
         if not code:
             return text
         if stderr:
@@ -143,9 +144,9 @@ class Output:
         """Print the version and platform banner."""
         parts = [f"{PACKAGE_NAME} {__version__}"]
         if facts is not None:
-            parts.append(_platform_label(facts))
+            parts.append(strip_controls(_platform_label(facts)))
         if desktop := _desktop_label():
-            parts.append(desktop)
+            parts.append(strip_controls(desktop))
         self.write("  ·  ".join(part for part in parts if part))
 
     def dry_run_banner(self) -> None:
@@ -159,10 +160,10 @@ class Output:
 
     def bundle_plan_header(self, bundle: Bundle, *, verbose: bool) -> None:
         """Print a bundle header and metadata for a plan listing."""
-        description = bundle.description.replace("\n", "\n  ")
+        description = strip_controls(bundle.description).replace("\n", "\n  ")
         if verbose:
             self.bundle_header(bundle.id)
-            self.write(f"  name: {bundle.name or bundle.id}")
+            self.write(f"  name: {strip_controls(bundle.name or bundle.id)}")
             suffix = f" {description}" if description else ""
             self.write(f"  description:{suffix}")
             return
@@ -181,7 +182,7 @@ class Output:
 
     def fit_task_names(self, names: Iterable[str]) -> None:
         """Widen the task name column so statuses stay aligned."""
-        longest = max((len(name) for name in names), default=0)
+        longest = max((len(strip_controls(name)) for name in names), default=0)
         self.name_width = max(self.name_width, NAME_WIDTH, longest + NAME_GAP)
 
     def task_start(self, name: str, *, side_effect: bool = False, progress: tuple[int, int] | None = None) -> None:
@@ -246,6 +247,7 @@ class Output:
         return min(self.name_width, available)
 
     def _name_field(self, name: str, progress: tuple[int, int] | None, *, side_effect: bool) -> str:
+        name = strip_controls(name)
         width = self._name_width(progress, side_effect=side_effect)
         if width < self.name_width:
             name = truncate(name, max(1, width - NAME_GAP))
@@ -273,7 +275,7 @@ class Output:
         duration = self._paint(f"  ({result.duration:.2f} s)", _DIM)
         line = f"  {prefix}{name_field}{status}{duration}"
         if result.status is Status.SKIPPED and result.detail:
-            line = f"{line}  {result.detail}"
+            line = f"{line}  {strip_controls(result.detail)}"
         self.write(line)
 
         if self.verbose and result.task.description:
@@ -308,7 +310,8 @@ class Output:
             if call.changed:
                 marker_color = _MAGENTA if self.dry_run else _YELLOW
                 marker = self._paint("+", marker_color)
-                lines.append(f"{pad}{marker} {self._paint(call.action, _DIM)}: {call.summary}")
+                summary = strip_controls(call.summary)
+                lines.append(f"{pad}{marker} {self._paint(call.action, _DIM)}: {summary}")
             else:
                 lines.append(self._paint(f"{pad}· {call.action}: {call.summary}", _DIM))
         for warning in result.warnings:
@@ -327,7 +330,7 @@ class Output:
             return f"{pad}{self._paint(line, _GREEN)}"
         if line.startswith("-"):
             return f"{pad}{self._paint(line, _RED)}"
-        return f"{pad}{line}"
+        return f"{pad}{strip_controls(line)}"
 
     def failure(self, result: TaskResult) -> None:
         """Print failure details for a task."""
@@ -358,7 +361,7 @@ class Output:
             lines = lines[-MAX_FAILURE_LINES:]
             self.write(self._paint(f"  … ({omitted} earlier lines omitted)", _DIM))
         for line in lines:
-            self.write(f"  {line}")
+            self.write(f"  {strip_controls(line)}")
 
     def summary(self, counts: Mapping[Status, int], duration: float) -> None:
         """Print the run summary with per-status colors."""
@@ -409,7 +412,7 @@ class Output:
             return
         self.write(f"    {label}:")
         for line in lines:
-            self.write(f"      {line}")
+            self.write(f"      {strip_controls(line)}")
 
 
 def _platform_label(facts: Mapping[str, Any]) -> str:
