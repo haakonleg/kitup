@@ -128,9 +128,16 @@ def apply_metadata(
     *,
     preserve: bool = False,
 ) -> None:
-    """Apply ownership and mode to a path, optionally preserving owner/group."""
-    if info is None and (preserve or mode is None):
-        info = stat_path(path)
+    """Apply ownership and mode to a path, optionally preserving owner/group.
+
+    Symlinks are rejected rather than followed; a fresh ``lstat`` narrows the
+    stat-to-act race window.
+    """
+    current = stat_path(path)
+    if current is not None and current["is_symlink"]:
+        raise ValueError(f"metadata target is a symlink: {path}")
+    if info is None:
+        info = current
     uid = resolve_owner(owner)
     gid = resolve_group(group)
     if preserve and info is not None:
@@ -348,9 +355,9 @@ def hasher_for(algorithm: str) -> HASH:
 
 
 def digest_path(path: str | os.PathLike[str], algorithm: str) -> str:
-    """Return a hex digest for a file, streaming its contents."""
+    """Return a hex digest for a regular file, streaming its contents; symlinks are rejected."""
     digest = hasher_for(algorithm)
-    with open(path, "rb") as stream:
+    with _open_regular(path) as stream:
         for chunk in iter(lambda: stream.read(CHUNK_SIZE), b""):
             digest.update(chunk)
     return digest.hexdigest()

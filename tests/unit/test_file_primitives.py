@@ -294,6 +294,41 @@ def test_hasher_and_digest_path_support_and_reject_algorithms(tmp_path):
         digest_path(path, "not-a-real-algorithm")
 
 
+def test_digest_path_rejects_symlinks_and_non_regular_files(tmp_path):
+    target = tmp_path / "target"
+    target.write_bytes(b"data\n")
+    link = tmp_path / "link"
+    symlink_path(str(target), link)
+
+    with pytest.raises(ValueError, match="not a regular file"):
+        digest_path(link, "sha256")
+    with pytest.raises(ValueError, match="not a regular file"):
+        digest_path(tmp_path, "sha256")
+
+    assert digest_path(target, "sha256") == hashlib.sha256(b"data\n").hexdigest()
+
+
+def test_apply_metadata_rejects_symlinks_without_touching_the_target(tmp_path):
+    target = tmp_path / "target"
+    target.write_bytes(b"data\n")
+    target.chmod(0o600)
+    link = tmp_path / "link"
+    symlink_path(str(target), link)
+
+    with pytest.raises(ValueError, match="metadata target is a symlink"):
+        apply_metadata(link, 0o644, None, None)
+    with pytest.raises(ValueError, match="metadata target is a symlink"):
+        apply_metadata(link, None, None, None, preserve=True)
+    # The check uses a fresh lstat, not the caller's info.
+    with pytest.raises(ValueError, match="metadata target is a symlink"):
+        apply_metadata(link, 0o644, None, None, info=stat_path(target))
+
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+    apply_metadata(target, 0o644, None, None)
+    assert stat.S_IMODE(target.stat().st_mode) == 0o644
+
+
 def test_resolve_owner_and_group_do_not_cache_failures(monkeypatch):
     user_calls = []
 

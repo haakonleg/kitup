@@ -232,6 +232,23 @@ def test_worker_copy_move_and_directory_actions(context, tmp_path):
         worker.close()
 
 
+def test_worker_metadata_action_rejects_symlinks(context, tmp_path):
+    target = tmp_path / "target"
+    target.write_text("data\n")
+    target.chmod(0o600)
+    link = tmp_path / "link"
+    link.symlink_to(target)
+    worker = PrivilegedWorker(context)
+
+    try:
+        with pytest.raises(TaskFailed, match="metadata target is a symlink"):
+            worker.request(Request("metadata", {"path": str(link), "mode": 0o644}))
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+        assert link.is_symlink()
+    finally:
+        worker.close()
+
+
 def test_worker_rejects_unknown_action_and_stays_alive(context, tmp_path):
     path = tmp_path / "file"
     worker = PrivilegedWorker(context)
