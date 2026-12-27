@@ -19,7 +19,7 @@ from .privileges import PrivilegeManager
 from .project import FILES_DIR, Project
 from .registry import Bundle, SideEffect, Task, action_prefix
 from .results import CallResult, TaskResult
-from .runtime import BundleState, RunState
+from .runtime import RunState
 from .utils.paths import OverlayPath, expand_path, real_path
 from .utils.validation import require_text
 from .variables import Vars
@@ -264,7 +264,7 @@ class TaskContext:
         self._task = task
         self.vars = self._bundle_vars.get(task.bundle, self._project_vars)
         state = self._run_state.for_bundle(task.bundle)
-        state.pending_effects.clear()
+        state.discard_pending_effects()
         self._run_state.current = state
         self._running_side_effect = is_side_effect
 
@@ -279,34 +279,24 @@ class TaskContext:
         state = self._run_state.current
         if state is None:
             raise TaskFailed("side effects can only be registered from a task")
-        self._validate_side_effect(state, effect)
-        state.side_effects[effect.func.__name__] = effect
-        state.pending_effects.append(effect)
-
-    def _validate_side_effect(self, state: BundleState, side_effect: SideEffect) -> None:
-        func_name = side_effect.func.__name__
-        if any(task.func.__name__ == func_name for task in state.bundle.tasks):
-            raise TaskFailed(f"side effect function {func_name!r} collides with a task in bundle {state.bundle.id!r}")
-        existing = state.side_effects.get(func_name)
-        if existing is not None and existing is not side_effect:
-            raise TaskFailed(f"duplicate side effect function name in bundle {state.bundle.id!r}: {func_name}")
-
-    def take_side_effects(self) -> list[SideEffect]:
-        """Return and clear the side effects registered by the current task."""
-        state = self._run_state.current
-        if state is None:
-            return []
-        effects = list(state.pending_effects)
-        state.pending_effects.clear()
-        return effects
+        state.register_side_effect(effect)
 
     def store_result(self, task: Task, result: TaskResult) -> None:
         """Store a task result in its bundle's runtime state."""
         state = self._run_state.for_bundle(task.bundle)
-        state.results[task.id] = result
+        state.record_result(task.id, result)
 
     def finish_run(self) -> None:
-        """Leave the current bundle when the run ends."""
+        """Clear task-scoped state and leave the current bundle when the run ends."""
+        self._calls.clear()
+        self._notes.clear()
+        self._warnings.clear()
+        self._diffs.clear()
+        self._task_name = ""
+        self._task = None
+        self._bundle = None
+        self._bundle_path = None
+        self._running_side_effect = False
         self._run_state.current = None
 
     def ensure_sudo(self, reason: str | None = None) -> None:

@@ -463,7 +463,7 @@ def test_begin_task_switches_to_bundle_scoped_vars(tmp_path):
     assert context.vars.VALUE == "project"
 
 
-def test_side_effect_queue_lifecycle(tmp_path):
+def test_side_effect_registration_queues_into_bundle_state(tmp_path):
     context = make_context(tmp_path)
     context.begin_task(task_for())
 
@@ -478,17 +478,34 @@ def test_side_effect_queue_lifecycle(tmp_path):
     context.side_effect(first)
     context.side_effect(second)
 
-    assert context.take_side_effects() == [first, second]
-    assert context.take_side_effects() == []
+    state = context.run_state.current
+    assert state is not None
+    assert state.dispatch_side_effects(Status.CHANGED) == [second]
+    assert state.drain_deferred_effects() == [first]
 
     context.side_effect(first)
     context.begin_task(task_for("Other"))
-    assert context.take_side_effects() == []
+    current = context.run_state.current
+    assert current is not None
+    assert current.dispatch_side_effects(Status.CHANGED) == []
+
+
+def test_finish_run_clears_task_scoped_state(tmp_path):
+    context = make_context(tmp_path)
+    context.begin_task(task_for())
+    context.changed(summary="+x")
+    context.finish_run()
+
+    assert context.calls == []
+    assert context.run_state.current is None
+    with pytest.raises(TaskFailed, match="no owning bundle"):
+        _ = context.bundle
+    with pytest.raises(TaskFailed, match="can only be registered from a task"):
+        context.side_effect(side_effect("Refresh")(lambda: None))
 
 
 def test_side_effect_validation(tmp_path):
     context = make_context(tmp_path)
-    assert context.take_side_effects() == []
     effect = side_effect("Refresh")(lambda: None)
 
     with pytest.raises(TaskFailed, match="side effects can only be registered from a task"):

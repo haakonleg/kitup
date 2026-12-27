@@ -33,13 +33,15 @@ class Runner:
         self.tags = tags
         self.skip_tags = skip_tags
         self._summary = RunSummary()
+        self._start = 0.0
+        self._total = 0
 
     def run(self) -> int:
         """Execute the plan and return the process exit code."""
-        start = time.monotonic()
+        self._start = time.monotonic()
         selected = [(bundle, self._select(bundle.tasks)) for bundle in self.plan.bundles]
         self.output.fit_task_names(task.name for _, tasks in selected for task in tasks)
-        total = sum(len(tasks) for _, tasks in selected)
+        self._total = sum(len(tasks) for _, tasks in selected)
         completed = 0
 
         try:
@@ -52,7 +54,7 @@ class Runner:
                 state = self.context.run_state.for_bundle(bundle)
 
                 for task in tasks:
-                    progress = (completed + 1, total)
+                    progress = (completed + 1, self._total)
                     self.output.task_start(task.name, progress=progress)
                     try:
                         result = self._run_task(task)
@@ -63,58 +65,51 @@ class Runner:
                     bundle_summary.add(result.status)
                     self.output.task(result, progress=progress)
 
-                    pending = self.context.take_side_effects()
-                    if result.status is Status.CHANGED:
-                        immediate = [effect for effect in pending if not effect.one_shot]
-                        if immediate:
-                            code = self._run_side_effects(
-                                state,
-                                immediate,
-                                start=start,
-                                total=total,
-                                completed=completed,
-                                bundle_summary=bundle_summary,
-                            )
-                            if code:
-                                return code
-                        state.deferred_effects.extend(effect for effect in pending if effect.one_shot)
+                    immediate = state.dispatch_side_effects(result.status)
+                    if immediate:
+                        code = self._run_side_effects(
+                            state,
+                            immediate,
+                            completed=completed,
+                            bundle_summary=bundle_summary,
+                        )
+                        if code:
+                            return code
 
                     if result.status is Status.FAILED:
                         self.output.failure(result)
-                        return self._abort(task.name, start, total, completed)
+                        return self._abort(task.name, completed)
 
-                if state.deferred_effects:
+                deferred = state.drain_deferred_effects()
+                if deferred:
                     code = self._run_side_effects(
                         state,
-                        state.deferred_effects,
-                        start=start,
-                        total=total,
+                        deferred,
                         completed=completed,
                         bundle_summary=bundle_summary,
                     )
                     if code:
                         return code
-                    state.deferred_effects.clear()
                 self.output.bundle_rollup(bundle.id, bundle_summary.counts, time.monotonic() - bundle_start)
         except KeyboardInterrupt:
-            not_run = total - completed
-            self._finish(start, not_run)
+            not_run = self._total - completed
+            self._finish(not_run)
             self.output.interrupted(not_run)
             return 130
         finally:
             self.context.finish_run()
 
-        self._finish(start)
+        self._finish()
         return 0
 
-    def _finish(self, start: float, not_run: int = 0) -> None:
+    def _finish(self, not_run: int = 0) -> None:
         if not_run:
             self._summary.add(Status.NOT_RUN, not_run)
-        self.output.summary(self._summary.counts, time.monotonic() - start)
+        self.output.summary(self._summary.counts, time.monotonic() - self._start)
 
-    def _abort(self, name: str, start: float, total: int, completed: int) -> int:
-        not_run = total - completed
-        self._finish(start, not_run)
+    def _abort(self, name: str, completed: int) -> int:
+        not_run = self._total - completed
+        self._finish(not_run)
         self.output.aborted(name, not_run)
         return 1
 
@@ -133,16 +128,14 @@ class Runner:
         state: BundleState,
         side_effects: list[SideEffect],
         *,
-        start: float,
-        total: int,
         completed: int,
         bundle_summary: RunSummary,
     ) -> int:
         self.output.fit_task_names(side_effect.name for side_effect in side_effects)
-        progress = (completed, total)
+        progress = (completed, self._total)
 
         for side_effect in side_effects:
-            if side_effect.one_shot and side_effect in state.executed_effects:
+            if not state.should_run(side_effect):
                 continue
 
             task = _side_effect_task(state.bundle, side_effect)
@@ -159,10 +152,9 @@ class Runner:
 
             if result.status is Status.FAILED:
                 self.output.failure(result)
-                return self._abort(side_effect.name, start, total, completed)
+                return self._abort(side_effect.name, completed)
 
-            if side_effect.one_shot and result.status in (Status.OK, Status.CHANGED):
-                state.executed_effects.add(side_effect)
+            state.mark_executed(side_effect, result.status)
 
         return 0
 
