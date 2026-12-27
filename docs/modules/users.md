@@ -24,9 +24,10 @@ Ensure a local user account exists or is absent.
   for `state="absent"`.
 - `create_home` — create the home directory when creating a user. Ignored for
   existing users.
-- `password` — pre-hashed password, for example a `$6$...` SHA-512 crypt hash.
-  Plain text passwords are not accepted. Use `!` or `*` to disable password
-  login.
+- `password` — pre-hashed password, for example a `$6$...` SHA-512 crypt hash,
+  passed verbatim to `chpasswd -e`. kitup does not validate the hash format, so
+  a plain-text password would be stored as the hash and lock the account out.
+  Use `!` or `*` to disable password login.
 
 `state="absent"` removes the account but leaves the home directory in place.
 Remove files separately if needed.

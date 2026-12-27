@@ -546,7 +546,7 @@ def _parse_registry_requirement(name: str, *, state: UvState, tool: bool) -> Req
     """Parse a registry requirement, mapping URL/path errors to the ``state="absent"`` message."""
     try:
         return parse_requirement(name, tool=tool)
-    except TaskFailed as exc:
+    except NonRegistryRequirement as exc:
         if state == "absent":
             raise TaskFailed(f"state='absent' supports package names only, not URLs or paths: {name!r}") from exc
         raise

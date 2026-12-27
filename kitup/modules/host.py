@@ -331,11 +331,12 @@ def _require_hostname(value: str) -> str:
 
 
 def _require_pretty(value: str) -> str:
-    if value.startswith("-"):
-        raise TaskFailed("pretty hostname must not start with '-'")
     if has_control_characters(value):
         raise TaskFailed("pretty hostname must not contain control characters")
-    return value.strip()
+    stripped = value.strip()
+    if stripped.startswith("-"):
+        raise TaskFailed("pretty hostname must not start with '-'")
+    return stripped
 
 
 def _require_token(value: str, label: str) -> None:

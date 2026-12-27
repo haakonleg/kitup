@@ -500,13 +500,27 @@ def test_autoremove_scenarios(tmp_path):
     assert ctx.changes[0].summary == "-libfoo -libbar"
     assert ctx.notes == []
 
-    # packages that remain unneeded are noted, not failed: protected
-    # packages such as the running kernel can legitimately stay
+    # Protected packages (e.g. the running kernel) can stay unneeded; only
+    # actual removals are reported, and the remainder is noted, not failed.
     command = FakeCommandRunner()
-    command.responses = [response(0, "libfoo\n"), response(0), response(0, "kernel\n")]
+    command.responses = [response(0, "libfoo\nkernel\n"), response(0), response(0, "kernel\n")]
     ctx = make_context(tmp_path, command=command)
     dnf.autoremove()
     assert ctx.notes == ["packages still unneeded after autoremove: kernel"]
+    assert call_data(ctx.changes[0]) == {"removed": ["libfoo"]}
+    assert ctx.changes[0].summary == "-libfoo"
+
+    # when every unneeded package is protected, nothing was removed
+    command = FakeCommandRunner()
+    command.responses = [response(0, "kernel\n"), response(0), response(0, "kernel\n")]
+    ctx = make_context(tmp_path, command=command)
+    dnf.autoremove()
+    assert ctx.notes == ["packages still unneeded after autoremove: kernel"]
+    assert ctx.changes == []
+    assert isinstance(ctx.calls[0], dnf.AutoremoveResult)
+    assert ctx.calls[0].changed is False
+    assert ctx.calls[0].summary == "ensure no unneeded packages are removable"
+    assert call_data(ctx.calls[0]) == {"removed": []}
 
 
 def test_copr_scenarios(tmp_path):

@@ -19,7 +19,7 @@ from ..registry import module
 from ..results import CallResult
 from ..utils import file_actions
 from ..utils.file_actions import PathPolicy, require_path_kind
-from ..utils.file_primitives import TempFileError, digest_path, hasher_for, replace_path, stage_path
+from ..utils.file_primitives import CHUNK_SIZE, TempFileError, digest_path, hasher_for, replace_path, stage_path
 from ..utils.http import open_url, read_response
 from ..utils.paths import expand_path
 from ..utils.timing import timed
@@ -52,20 +52,41 @@ class _Checksum:
 
 
 class _Decoder(Protocol):
-    def decompress(self, data: bytes) -> bytes: ...
+    """Incremental decompressor; each pump returns at most ``max_length`` bytes.
+
+    ``drain`` returns output held from earlier input; ``pending`` reports
+    whether any remains.
+    """
+
+    def decompress(self, data: bytes, max_length: int) -> bytes: ...
+
+    def drain(self, max_length: int) -> bytes: ...
 
     def flush(self) -> bytes: ...
 
     @property
     def eof(self) -> bool: ...
 
+    @property
+    def pending(self) -> bool: ...
+
 
 class _ZlibDecoder:
     def __init__(self, wbits: int) -> None:
         self._decompressor = zlib.decompressobj(wbits)
+        self._unconsumed = b""
 
-    def decompress(self, data: bytes) -> bytes:
-        return self._decompressor.decompress(data)
+    def _pump(self, data: bytes, max_length: int) -> bytes:
+        out = self._decompressor.decompress(data, max_length)
+        self._unconsumed = self._decompressor.unconsumed_tail
+        return out
+
+    def decompress(self, data: bytes, max_length: int) -> bytes:
+        # Callers drain first, so this is normally empty; prepend defensively.
+        return self._pump(self._unconsumed + data, max_length)
+
+    def drain(self, max_length: int) -> bytes:
+        return self._pump(self._unconsumed, max_length)
 
     def flush(self) -> bytes:
         return self._decompressor.flush()
@@ -74,13 +95,20 @@ class _ZlibDecoder:
     def eof(self) -> bool:
         return self._decompressor.eof
 
+    @property
+    def pending(self) -> bool:
+        return bool(self._unconsumed)
+
 
 class _ZstdDecoder:
     def __init__(self) -> None:
         self._decompressor = zstd.ZstdDecompressor()
 
-    def decompress(self, data: bytes) -> bytes:
-        return self._decompressor.decompress(data)
+    def decompress(self, data: bytes, max_length: int) -> bytes:
+        return self._decompressor.decompress(data, max_length)
+
+    def drain(self, max_length: int) -> bytes:
+        return self._decompressor.decompress(b"", max_length)
 
     def flush(self) -> bytes:
         return b""
@@ -88,6 +116,11 @@ class _ZstdDecoder:
     @property
     def eof(self) -> bool:
         return self._decompressor.eof
+
+    @property
+    def pending(self) -> bool:
+        # At frame end needs_input stays False, but further decompress calls raise EOFError.
+        return not self._decompressor.needs_input and not self._decompressor.eof
 
 
 class _HeadersWithoutLength:
@@ -106,26 +139,32 @@ class _DecodedResponse:
         self._decoder = decoder
         self.headers = _HeadersWithoutLength(response.headers)
         self._finished = False
+        self._buffer = b""
 
     def read(self, size: int = -1) -> bytes:
+        # Cap each pump so a bomb cannot materialize unbounded output before size checks fire.
         try:
-            while not self._finished:
-                raw = self._response.read(size)
-                if raw:
-                    data = self._decoder.decompress(raw)
-                    if data:
-                        return data
+            while not self._finished and (size < 0 or len(self._buffer) < size):
+                limit = CHUNK_SIZE if size < 0 else min(CHUNK_SIZE, size - len(self._buffer))
+                if self._decoder.pending:
+                    self._buffer += self._decoder.drain(limit)
                     continue
-
+                raw = self._response.read(CHUNK_SIZE)
+                if raw:
+                    self._buffer += self._decoder.decompress(raw, limit)
+                    continue
                 self._finished = True
                 data = self._decoder.flush()
                 if not self._decoder.eof:
                     raise TaskFailed("incomplete compressed download")
-                if data:
-                    return data
+                self._buffer += data
         except _DECOMPRESSION_ERRORS as exc:
             raise TaskFailed(f"could not decompress download: {exc}") from exc
-        return b""
+        if size < 0:
+            data, self._buffer = self._buffer, b""
+        else:
+            data, self._buffer = self._buffer[:size], self._buffer[size:]
+        return data
 
 
 def _decoder_for(response: Any) -> _Decoder | None:

@@ -170,8 +170,13 @@ def _reconcile(
             before=current,
             after=desired,
         )
-    ctx.run(git, "-C", dest, "checkout", "--force", version)
-    ctx.run(git, "-C", dest, "reset", "--hard", desired)
+    branch = _default_branch(ctx, git, dest) if version == "HEAD" else None
+    if branch is not None:
+        # A bare `checkout HEAD` detaches; attach to the default branch when known.
+        ctx.run(git, "-C", dest, "checkout", "--force", "-B", branch, desired)
+    else:
+        ctx.run(git, "-C", dest, "checkout", "--force", version)
+        ctx.run(git, "-C", dest, "reset", "--hard", desired)
     return RepoResult(
         changed=True,
         summary="; ".join(summaries),
@@ -275,6 +280,17 @@ def _head(ctx: TaskContext, git: str, dest: str) -> str:
     result = ctx.probe(git, "-C", dest, "rev-parse", "HEAD")
     require_success(result, f"could not read HEAD of {dest}")
     return result.stdout.strip()
+
+
+def _default_branch(ctx: TaskContext, git: str, dest: str) -> str | None:
+    result = ctx.probe(git, "-C", dest, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+    if result.returncode == 1:
+        return None
+    require_success(result, f"could not resolve the default branch of {dest}")
+    ref = result.stdout.strip()
+    if not ref.startswith("origin/"):
+        return None
+    return ref.removeprefix("origin/")
 
 
 def _is_dirty(ctx: TaskContext, git: str, dest: str) -> bool:

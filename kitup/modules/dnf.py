@@ -234,17 +234,20 @@ def autoremove() -> AutoremoveResult:
     if not unneeded:
         return ctx.changed(AutoremoveResult(changed=False, summary="ensure no unneeded packages"))
 
-    summary = format_items(unneeded, sign="-")
-    call = AutoremoveResult(changed=True, summary=summary, removed=unneeded)
     if ctx.dry_run:
-        return ctx.changed(call)
+        summary = format_items(unneeded, sign="-")
+        return ctx.changed(AutoremoveResult(changed=True, summary=summary, removed=unneeded))
     ctx.run(_dnf_command(ctx), "autoremove", "-y", sudo=True)
     remaining = _unneeded_packages(ctx)
+    # Diff the pre/post queries: protected packages (e.g. the running kernel) can stay unneeded.
+    remaining_set = set(remaining)
+    removed = [name for name in unneeded if name not in remaining_set]
     if remaining:
-        # Protected packages such as the running kernel can legitimately
-        # stay unneeded, so the gap is surfaced rather than failed.
         ctx.note(f"packages still unneeded after autoremove: {', '.join(remaining)}")
-    return ctx.changed(call)
+    if not removed:
+        return ctx.changed(AutoremoveResult(changed=False, summary="ensure no unneeded packages are removable"))
+    summary = format_items(removed, sign="-")
+    return ctx.changed(AutoremoveResult(changed=True, summary=summary, removed=removed))
 
 
 def copr(project: str, *, state: State = "present") -> CoprResult:

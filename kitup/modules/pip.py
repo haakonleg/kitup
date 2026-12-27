@@ -162,7 +162,8 @@ def config(
     value with one item per line. A missing file is created. ``sudo`` defaults
     to ``True`` for ``scope="global"`` without an explicit ``path``;
     ``scope="user"`` rejects ``sudo=True`` (it would write a root-owned file
-    into the user's home) and cannot run as root at all.
+    into the user's home) and cannot run as root, unless an explicit ``path``
+    is given — the scope then no longer selects the target file.
     """
     ctx = current_context()
     require_state(state, "config")

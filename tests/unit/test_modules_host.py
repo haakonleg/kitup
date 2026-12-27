@@ -153,6 +153,8 @@ def test_invalid_arguments_are_rejected(tmp_path):
         host.hostname("--help")
     with pytest.raises(TaskFailed, match="must not start with '-'"):
         host.hostname(pretty="--help")
+    with pytest.raises(TaskFailed, match="must not start with '-'"):
+        host.hostname(pretty="  --help")
     with pytest.raises(TaskFailed, match="LANGUAGE must be a single locale name"):
         host.locale({"LANGUAGE": "en_US.UTF-8:de_DE.UTF-8"})
     with pytest.raises(TaskFailed, match="locale values must not be empty"):

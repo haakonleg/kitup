@@ -590,6 +590,9 @@ def test_dependencies_validates_arguments(tmp_path):
     for bad in ("requests>>2", "pkg[", "req;", "two words", "req >= "):
         with pytest.raises(TaskFailed, match="invalid"):
             uv.dependencies([bad], project=project)
+        # Malformed syntax keeps its accurate error for "absent", not the URL/path message.
+        with pytest.raises(TaskFailed, match="invalid"):
+            uv.dependencies([bad], project=project, state="absent")
 
 
 def test_missing_uv_and_tool_dir_probe_failures(tmp_path, monkeypatch):
@@ -1070,6 +1073,8 @@ def test_tools_validates_arguments(tmp_path):
         uv.tools(["git+https://example.com/x.git"])
     with pytest.raises(TaskFailed, match="supports package names only"):
         uv.tools(["https://example.com/x.whl"], state="absent")
+    with pytest.raises(TaskFailed, match="invalid"):
+        uv.tools(["requests>>2"], state="absent")
 
 
 def test_config_set_and_absent_are_idempotent(tmp_path):

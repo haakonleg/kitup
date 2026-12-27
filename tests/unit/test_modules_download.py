@@ -62,6 +62,15 @@ def http_server(monkeypatch):
                 self.end_headers()
                 self.wfile.write(body)
                 return
+            if self.path == "/bomb":
+                # 4 MiB of zeros compresses to a few KiB.
+                body = gzip.compress(b"\0" * (4 * 1024 * 1024))
+                self.send_response(200)
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             compressed = {
                 "/gzip": ("gzip", gzip.compress),
                 "/deflate": ("deflate", zlib.compress),
@@ -361,6 +370,58 @@ def test_to_bytes_enforces_max_bytes(tmp_path, http_server):
     with pytest.raises(TaskFailed, match="max_bytes"):
         make_context(tmp_path)
         download.to_bytes(f"{base}/file.txt", max_bytes=4)
+
+    # The bomb is rejected at the limit without materializing the whole payload.
+    with pytest.raises(TaskFailed, match="max_bytes"):
+        make_context(tmp_path)
+        download.to_bytes(f"{base}/bomb", max_bytes=1024 * 1024)
+
+
+def test_to_file_reassembles_large_compressed_payload(tmp_path, http_server):
+    _, base = http_server
+    target = tmp_path / "bomb.bin"
+    make_context(tmp_path)
+
+    result = download.to_file(f"{base}/bomb", target)
+
+    assert target.stat().st_size == 4 * 1024 * 1024
+    assert result.size == 4 * 1024 * 1024
+
+
+class _StubResponse:
+    def __init__(self, body: bytes, encoding: str) -> None:
+        self._body = body
+        self._offset = 0
+        self.headers = {"Content-Encoding": encoding}
+
+    def read(self, size: int = -1) -> bytes:
+        if size < 0:
+            size = len(self._body) - self._offset
+        chunk = self._body[self._offset : self._offset + size]
+        self._offset += len(chunk)
+        return chunk
+
+
+@pytest.mark.parametrize(
+    ("encoding", "compress"),
+    [("gzip", gzip.compress), ("deflate", zlib.compress), ("zstd", zstd.compress)],
+)
+def test_decoded_response_read_bounds_each_chunk(encoding, compress):
+    payload = b"abc123" * 100_000
+    body = compress(payload)
+    assert len(body) < len(payload) // 100
+
+    response = _StubResponse(body, encoding)
+    decoded = download._DecodedResponse(response, download._decoder_for(response))
+
+    chunks = []
+    while True:
+        chunk = decoded.read(1024)
+        assert len(chunk) <= 1024
+        if not chunk:
+            break
+        chunks.append(chunk)
+    assert b"".join(chunks) == payload
 
 
 def test_zstd_encoding_without_zstd_support_raises_clearly(tmp_path, http_server, monkeypatch):
