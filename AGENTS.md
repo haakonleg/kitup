@@ -4,8 +4,8 @@ Instructions for AI agents and contributors working in this repository.
 
 ## Project
 
-kitup is a Python-driven Linux configuration management tool inspired by
-Ansible, but smaller in scope and limited to local machines. Users describe a
+kitup is a Python-driven Linux configuration management tool for local
+machines. Users describe a
 machine's desired state, and kitup idempotently applies it. Projects and tasks
 are ordinary Python code, so conditions, loops, and imports replace a separate
 configuration language. The CLI resolves bundles and dependencies into an
@@ -185,6 +185,28 @@ When changing packaging or the zipapp builder:
   `@memo` decorator. Both cache skipped and failed outcomes for repeat calls.
   Use `ctx.skip()` and `ctx.fail()` for control flow, and `ctx.note()` for
   extra context.
+
+#### Post-mutation verification
+
+Trust the mutating command's exit status by default; add a read-back only
+where silent failure (exit 0 or a success reply without the desired effect)
+is proven or highly likely. Demonstrated cases:
+exit-code fragility (`sysctl -w`), multi-step package transactions (`dnf`),
+service managers with success-without-state modes (`systemctl enable` on
+static units, `timedatectl set-ntp`), and values canonicalized in a scratch
+backend (`gsettings`/`dconf`).
+
+Rules:
+
+1. Read-back = re-run the same probe used for the pre-mutation idempotency
+   decision, compare against the desired state, raise `TaskFailed` on
+   mismatch. Verify only what was mutated; dry-run never verifies.
+2. No read-back where no reliable probe exists, or where the probe reads a
+   daemon's cached view instead of persisted state.
+3. Tolerate the tool's real semantics (oneshot units, async replies).
+4. Before adding a read-back, name the demonstrated or highly-likely
+   silent-failure mode it guards against, with a source; if you cannot,
+   trust the exit status.
 
 ### Test conventions
 

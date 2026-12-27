@@ -16,12 +16,12 @@ from .test_utils_gvariant import VALUE_CASES
 
 
 def responses(canonical: str, current: str, *, scratch_error: str | None = None, real_set: bool = False):
-    """Script the scratch validate/get pair and the real read (and optional set)."""
+    """Script the scratch validate/get pair and the real read (and optional set + verify)."""
     if scratch_error is not None:
         return [response(1, stderr=scratch_error)]
     items = [response(0), response(0, f"{canonical}\n"), response(0, f"{current}\n")]
     if real_set:
-        items.append(response(0))
+        items.extend([response(0), response(0, f"{canonical}\n")])
     return items
 
 
@@ -179,6 +179,7 @@ def test_absent_resets_the_key_or_noops_at_the_schema_default(tmp_path):
         response(0, "'dark'\n"),
         response(0, "'default'\n"),
         response(0),
+        response(0, "'default'\n"),
     ]
     ctx = make_context(tmp_path, command=command)
 
@@ -188,6 +189,7 @@ def test_absent_resets_the_key_or_noops_at_the_schema_default(tmp_path):
         ["gsettings", "get", "org.example", "theme"],
         ["gsettings", "get", "org.example", "theme"],
         ["gsettings", "reset", "org.example", "theme"],
+        ["gsettings", "get", "org.example", "theme"],
     ]
     assert command.calls[1][1]["env"] == {"GSETTINGS_BACKEND": "memory"}
     assert command.calls[2][1]["sudo"] is False
@@ -210,6 +212,35 @@ def test_absent_resets_the_key_or_noops_at_the_schema_default(tmp_path):
 
     assert len(command.calls) == 2
     assert ctx.changes == []
+
+
+def test_set_verification_failure_raises(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0),
+        response(0, "'dark'\n"),
+        response(0, "'light'\n"),
+        response(0),
+        response(0, "'light'\n"),
+    ]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match=r"gsettings org\.example theme did not change to 'dark'"):
+        gsettings.key("org.example", "theme", "dark")
+
+
+def test_reset_verification_failure_raises(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "'dark'\n"),
+        response(0, "'default'\n"),
+        response(0),
+        response(0, "'dark'\n"),
+    ]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match=r"gsettings org\.example theme did not reset to the schema default"):
+        gsettings.key("org.example", "theme", state="absent")
 
 
 def test_absent_default_probe_failure_raises(tmp_path):
@@ -301,7 +332,7 @@ def test_key_results_have_a_typed_schema_across_branches(tmp_path):
     set_unchanged = gsettings.key("org.example", "theme", "dark")
 
     command = FakeCommandRunner()
-    command.responses = [response(0, "'dark'\n"), response(0, "'default'\n"), response(0)]
+    command.responses = [response(0, "'dark'\n"), response(0, "'default'\n"), response(0), response(0, "'default'\n")]
     make_context(tmp_path, command=command)
     reset_changed = gsettings.key("org.example", "theme", state="absent")
 

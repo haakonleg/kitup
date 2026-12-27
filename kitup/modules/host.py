@@ -1,6 +1,12 @@
-"""System-level host settings through systemd tools."""
+"""System-level host settings through systemd tools.
+
+Mutations trust the tools' exit status, except ``ntp``: timedated answers
+``set-ntp`` asynchronously and discards the job result, so the NTP property
+is re-read afterwards.
+"""
 
 import re
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Final, Literal
@@ -47,6 +53,9 @@ type _HostnameKind = Literal["static", "pretty"]
 
 
 _DNS_LABEL_RE: Final = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+# Delay before the single NTP read-back retry; see ``_verify_ntp``.
+_NTP_VERIFY_RETRY_DELAY: Final = 0.2
 
 
 @dataclass(slots=True, kw_only=True)
@@ -118,8 +127,6 @@ def timezone(zone: str) -> TimezoneResult:
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run("timedatectl", "set-timezone", zone, sudo=True)
-    if _timedatectl_property(ctx, "Timezone") != zone:
-        raise TaskFailed(f"time zone did not change to {zone!r}")
     return ctx.changed(call)
 
 
@@ -149,6 +156,7 @@ def ntp(enabled: bool) -> NtpResult:  # noqa: FBT001 - positional boolean matche
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run("timedatectl", "set-ntp", "true" if enabled else "false", sudo=True)
+    _verify_ntp(ctx, enabled=enabled)
     return ctx.changed(call)
 
 
@@ -173,8 +181,6 @@ def rtc_local(enabled: bool = False) -> RtcLocalResult:  # noqa: FBT001, FBT002 
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run("timedatectl", "set-local-rtc", "1" if enabled else "0", "--adjust-system-clock", sudo=True)
-    if _parse_yes_no(_timedatectl_property(ctx, "LocalRTC"), "LocalRTC") != enabled:
-        raise TaskFailed(f"RTC mode did not change to {mode}")
     return ctx.changed(call)
 
 
@@ -213,11 +219,6 @@ def locale(values: Mapping[str, str]) -> LocaleResult:
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run("localectl", "set-locale", *assignments, sudo=True)
-
-    updated = _localectl_status(ctx)
-    for key, value in desired.items():
-        if not _locale_satisfied(updated, key, value):
-            raise TaskFailed(f"locale variable {key} did not change to {value!r}")
     return ctx.changed(call)
 
 
@@ -232,8 +233,6 @@ def _converge_hostname(ctx: TaskContext, kind: _HostnameKind, desired: str) -> _
     if ctx.dry_run:
         return _HostnameOutcome(changed=True, summary=summary)
     ctx.run("hostnamectl", "hostname", f"--{kind}", desired, sudo=True)
-    if _hostnamectl_get(ctx, kind) != desired:
-        raise TaskFailed(f"{kind} hostname did not change to {desired!r}")
     return _HostnameOutcome(changed=True, summary=summary)
 
 
@@ -241,6 +240,24 @@ def _hostnamectl_get(ctx: TaskContext, kind: _HostnameKind) -> str:
     result = ctx.probe("hostnamectl", "hostname", f"--{kind}", sudo=False)
     require_success(result, f"hostnamectl hostname --{kind} failed")
     return result.stdout.strip()
+
+
+def _verify_ntp(ctx: TaskContext, *, enabled: bool) -> None:
+    """Fail when ``set-ntp`` reported success without the desired state.
+
+    timedated answers SetNTP asynchronously and discards the job result, so
+    the exit status cannot show whether the NTP service actually started or
+    stopped; the NTP property reads live unit state and catches that. The
+    property is forced while a request is in flight, so a mismatching first
+    read is retried once after a short delay before failing.
+    """
+    for attempt in range(2):
+        if _parse_yes_no(_timedatectl_property(ctx, "NTP"), "NTP") == enabled:
+            return
+        if attempt == 0:
+            time.sleep(_NTP_VERIFY_RETRY_DELAY)
+    mode = "enabled" if enabled else "disabled"
+    raise TaskFailed(f"network time synchronization did not become {mode}")
 
 
 def _timedatectl_show(ctx: TaskContext, *properties: str) -> dict[str, str]:

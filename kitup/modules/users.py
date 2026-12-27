@@ -1,4 +1,8 @@
-"""Local user and group management."""
+"""Local user and group management.
+
+Mutations trust the shadow utils' exit status: every failure path exits
+nonzero with a diagnostic, and exit-0 paths are legitimate no-ops.
+"""
 
 import grp
 import pwd
@@ -115,8 +119,6 @@ def user(
         if ctx.dry_run:
             return ctx.changed(call)
         ctx.run("userdel", name, sudo=True)
-        if _probe_user(name) is not None:
-            raise TaskFailed(f"user still exists after removal: {name}")
         return ctx.changed(call)
 
     desired_gid = _resolve_primary_gid(ctx, group) if group is not None else None
@@ -129,7 +131,6 @@ def user(
                 name,
                 uid=uid,
                 group=group,
-                gid=desired_gid,
                 home=home_path,
                 shell=shell_path,
                 create_home=create_home,
@@ -167,8 +168,6 @@ def group(name: str, *, state: State = "present", gid: int | None = None) -> Gro
         if ctx.dry_run:
             return ctx.changed(call)
         ctx.run("groupdel", name, sudo=True)
-        if _probe_group(name) is not None:
-            raise TaskFailed(f"group still exists after removal: {name}")
         return ctx.changed(call)
 
     if current is None:
@@ -180,11 +179,6 @@ def group(name: str, *, state: State = "present", gid: int | None = None) -> Gro
         if ctx.dry_run:
             return ctx.changed(call)
         ctx.run(*command, sudo=True)
-        created = _probe_group(name)
-        if created is None:
-            raise TaskFailed(f"group was not created: {name}")
-        if gid is not None and created.gid != gid:
-            raise TaskFailed(f"group {name} has GID {created.gid}, expected {gid}")
         return ctx.changed(call)
 
     if gid is not None and gid != current.gid:
@@ -223,9 +217,6 @@ def membership(user: str, group: str, *, state: State = "present") -> Membership
         if ctx.dry_run:
             return ctx.changed(call)
         ctx.run("gpasswd", "-a", user, group, sudo=True)
-        updated = _probe_group(group)
-        if updated is None or user not in updated.members:
-            raise TaskFailed(f"{user} is still not a member of group {group}")
         return ctx.changed(call)
 
     if not is_member:
@@ -236,9 +227,6 @@ def membership(user: str, group: str, *, state: State = "present") -> Membership
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run("gpasswd", "-d", user, group, sudo=True)
-    updated = _probe_group(group)
-    if updated is None or user in updated.members:
-        raise TaskFailed(f"{user} is still a member of group {group}")
     return ctx.changed(call)
 
 
@@ -248,7 +236,6 @@ def _create_user(
     *,
     uid: int | None,
     group: str | int | None,
-    gid: int | None,
     home: str | None,
     shell: str | None,
     create_home: bool,
@@ -284,14 +271,8 @@ def _create_user(
     if ctx.dry_run:
         return call
     ctx.run(*command, sudo=True)
-
-    created = _probe_user(name)
-    if created is None:
-        raise TaskFailed(f"user was not created: {name}")
-    _verify_user(created, uid=uid, gid=gid, home=home, shell=shell)
     if password is not None:
         _write_password(ctx, name, password)
-        _verify_password(ctx, name, password)
     return call
 
 
@@ -314,7 +295,7 @@ def _modify_user(
     command = ["usermod"]
     fields: list[str] = []
     # A missing group during dry-run means an earlier task would have created
-    # it; report the primary-group change without a GID to verify.
+    # it; report the primary-group change without comparing GIDs.
     if group is not None and (gid is None or gid != current.gid):
         command.extend(["-g", str(group)])
         fields.append("group")
@@ -344,20 +325,9 @@ def _modify_user(
     if fields:
         command.append(current.name)
         ctx.run(*command, sudo=True)
-        updated = _probe_user(current.name)
-        if updated is None:
-            raise TaskFailed(f"user disappeared after modification: {current.name}")
-        _verify_user(
-            updated,
-            uid=None,
-            gid=gid if "group" in fields else None,
-            home=home if "home" in fields else None,
-            shell=shell if "shell" in fields else None,
-        )
 
     if password_changed and password is not None:
         _write_password(ctx, current.name, password)
-        _verify_password(ctx, current.name, password)
     return call
 
 
@@ -365,22 +335,6 @@ def _write_password(ctx: TaskContext, name: str, password: str) -> None:
     # Keep the hash out of argv so it cannot leak through process listings or
     # command-failure output.
     ctx.run("chpasswd", "-e", stdin=f"{name}:{password}\n", sudo=True)
-
-
-def _verify_password(ctx: TaskContext, name: str, password: str) -> None:
-    if _probe_shadow(ctx, name) != password:
-        raise TaskFailed(f"password was not updated for user: {name}")
-
-
-def _verify_user(account: _User, *, uid: int | None, gid: int | None, home: str | None, shell: str | None) -> None:
-    if uid is not None and account.uid != uid:
-        raise TaskFailed(f"user {account.name} has UID {account.uid}, expected {uid}")
-    if gid is not None and account.gid != gid:
-        raise TaskFailed(f"user {account.name} has GID {account.gid}, expected {gid}")
-    if home is not None and account.home != home:
-        raise TaskFailed(f"user {account.name} has home {account.home}, expected {home}")
-    if shell is not None and account.shell != shell:
-        raise TaskFailed(f"user {account.name} has shell {account.shell}, expected {shell}")
 
 
 def _probe_user(name: str) -> _User | None:

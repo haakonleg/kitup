@@ -190,6 +190,12 @@ kitup names the recorded action after the module and function, such as
 `ssh_key.ensure`. Use concise summaries: `write /etc/motd` for a change,
 `ensure file /etc/motd` for no change, and `would ...` for a dry run.
 
+Where a command can exit 0 without taking effect — for example
+`systemctl enable` on a static unit — verify the mutation by re-running the
+probe used for the idempotency check and raising `TaskFailed` on mismatch,
+provided the probe reads persisted state. Otherwise trust the exit status,
+and never verify during `--dry-run`.
+
 ## Reference
 
 The [built-in modules](modules/index.md) use the same API and are good examples

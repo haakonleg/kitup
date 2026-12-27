@@ -1,4 +1,9 @@
-"""dconf database management."""
+"""dconf database management.
+
+Writes, loads, and resets are verified by re-reading the keys afterwards:
+values are validated in a throwaway scratch database, and the real database
+must read back the same canonical form.
+"""
 
 import tempfile
 from collections.abc import Iterable, Mapping
@@ -171,6 +176,7 @@ def load(directory: str, content: str | None = None, *, source: str | Path | Non
     if ctx.dry_run:
         return ctx.changed(result)
     ctx.run("dconf", "load", directory, stdin=content, sudo=False)
+    _verify_keys(ctx, canonical, f"dconf load did not apply under {directory}")
     return ctx.changed(result)
 
 
@@ -210,24 +216,35 @@ def _set_keys(ctx: TaskContext, values: Mapping[str, Any]) -> WriteResult:
         return result
     for path in writes:
         ctx.run("dconf", "write", path, canonical[path], sudo=False)
+    _verify_keys(ctx, {path: canonical[path] for path in writes}, "dconf write did not apply")
     return result
 
 
 def _reset_key(ctx: TaskContext, path: str) -> WriteResult:
     current = _read_key(ctx, path)
-    if current == _read_key(ctx, path, default=True):
+    default = _read_key(ctx, path, default=True)
+    if current == default:
         return WriteResult(changed=False, summary=f"ensure {path} is reset", paths=[path])
 
     result = WriteResult(changed=True, summary=f"reset {path}", paths=[path])
     if ctx.dry_run:
         return result
     ctx.run("dconf", "reset", path, sudo=False)
+    if _read_key(ctx, path) != default:
+        raise TaskFailed(f"dconf {path} did not reset to the default value")
     return result
 
 
 def _read_key(ctx: TaskContext, path: str, *, default: bool = False) -> str | None:
     command = ("read", "-d", path) if default else ("read", path)
     return _dconf(ctx, *command).strip() or None
+
+
+def _verify_keys(ctx: TaskContext, expected: Mapping[str, str], message: str) -> None:
+    """Fail when the database does not read back the expected canonical values."""
+    mismatched = [path for path, text in expected.items() if _read_key(ctx, path) != text]
+    if mismatched:
+        raise TaskFailed(f"{message}: {', '.join(mismatched)}")
 
 
 def _parse_read(ctx: TaskContext, path: str) -> Any | None:

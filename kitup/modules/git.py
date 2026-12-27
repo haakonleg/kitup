@@ -1,4 +1,8 @@
-"""Git repository checkout management."""
+"""Git repository checkout management.
+
+Mutations trust git's exit status: a successful ``reset --hard`` implies the
+HEAD ref transaction committed, and checkout failures exit nonzero.
+"""
 
 import re
 from dataclasses import dataclass
@@ -168,8 +172,6 @@ def _reconcile(
         )
     ctx.run(git, "-C", dest, "checkout", "--force", version)
     ctx.run(git, "-C", dest, "reset", "--hard", desired)
-    if _head(ctx, git, dest) != desired:
-        raise TaskFailed(f"could not update {dest} to {desired}")
     return RepoResult(
         changed=True,
         summary="; ".join(summaries),

@@ -482,14 +482,31 @@ def test_autoremove_scenarios(tmp_path):
     assert ctx.calls[0].summary == "ensure no unneeded packages"
     assert call_data(ctx.calls[0]) == {"removed": []}
 
-    command.responses = [response(0, "libfoo\n libbar \n"), response(0)]
+    command.responses = [response(0, "libfoo\n libbar \n"), response(0), response(0, "")]
     ctx = make_context(tmp_path, command=command)
     dnf.autoremove()
     assert command.calls[2][0] == ["dnf5", "autoremove", "-y"]
     assert command.calls[2][1]["sudo"] is True
+    assert command.calls[3][0] == [
+        "dnf5",
+        "repoquery",
+        "--unneeded",
+        "--quiet",
+        "--queryformat",
+        "%{name}\n",
+    ]
     assert isinstance(ctx.changes[0], dnf.AutoremoveResult)
     assert call_data(ctx.changes[0]) == {"removed": ["libfoo", "libbar"]}
     assert ctx.changes[0].summary == "-libfoo -libbar"
+    assert ctx.notes == []
+
+    # packages that remain unneeded are noted, not failed: protected
+    # packages such as the running kernel can legitimately stay
+    command = FakeCommandRunner()
+    command.responses = [response(0, "libfoo\n"), response(0), response(0, "kernel\n")]
+    ctx = make_context(tmp_path, command=command)
+    dnf.autoremove()
+    assert ctx.notes == ["packages still unneeded after autoremove: kernel"]
 
 
 def test_copr_scenarios(tmp_path):
@@ -547,6 +564,8 @@ def test_rpm_scenarios(tmp_path):
     command.responses = [
         response(0, "tool-release\n"),
         response(1, "package tool-release is not installed\n"),
+        response(0),
+        response(0, "OK:tool-release\n"),
     ]
     make_context(tmp_path, command=command)
 
@@ -561,6 +580,7 @@ def test_rpm_scenarios(tmp_path):
     assert command.calls[1][0] == ["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "tool-release"]
     assert command.calls[2][0] == ["dnf5", "install", "-y", source]
     assert command.calls[2][1]["sudo"] is True
+    assert command.calls[3][0] == ["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "tool-release"]
     assert isinstance(result, dnf.RpmResult)
     assert result.action == "dnf.rpm"
     assert call_data(result) == {"installed": ["tool-release"]}
@@ -614,6 +634,8 @@ def test_rpm_scenarios(tmp_path):
     command.responses = [
         response(0, "tool-release\n"),
         response(1, "package tool-release is not installed\n"),
+        response(0),
+        response(0, "OK:tool-release\n"),
     ]
     make_context(tmp_path, command=command)
 
@@ -630,6 +652,7 @@ def test_rpm_scenarios(tmp_path):
         response(0, "tool-release\nextra-release\n"),
         response(1, "package tool-release is not installed\npackage extra-release is not installed\n"),
         response(0),
+        response(0, "OK:tool-release\nOK:extra-release\n"),
     ]
     make_context(tmp_path, command=command)
 
@@ -638,6 +661,21 @@ def test_rpm_scenarios(tmp_path):
     assert command.calls[2][0] == ["dnf5", "install", "-y", url, str(extra)]
     assert call_data(result) == {"installed": ["tool-release", "extra-release"]}
     assert result.summary == "install tool-release-2-1.noarch.rpm, extra-release-1-1.noarch.rpm"
+
+
+def test_rpm_install_that_leaves_packages_missing_fails(tmp_path):
+    source = "https://example.test/tool-release-2-1.noarch.rpm"
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "tool-release\n"),
+        response(1, "package tool-release is not installed\n"),
+        response(0),
+        response(1, "package tool-release is not installed\n"),
+    ]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="packages still missing after install: tool-release"):
+        dnf.rpm(source)
 
 
 def test_repository_scenarios(tmp_path):
@@ -756,6 +794,7 @@ def test_sources_resolve_relative_to_the_bundle(tmp_path):
             response(0, "tool-release\n"),
             response(1, "package tool-release is not installed\n"),
             response(0),
+            response(0, "OK:tool-release\n"),
         ],
     )
     dnf.rpm("tool-release-1-1.noarch.rpm")

@@ -1,4 +1,9 @@
-"""GNOME gsettings management."""
+"""GNOME gsettings management.
+
+Sets and resets are verified by re-reading the key afterwards: values are
+validated in a throwaway scratch backend, and the real backend must read
+back the same canonical form.
+"""
 
 import tempfile
 from collections.abc import Mapping
@@ -65,6 +70,9 @@ def key(schema: str, key: str, value: Any = gvariant.MISSING, *, state: State = 
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run("gsettings", "set", schema, key, text, sudo=False)
+    # The CLI syncs before exiting, so the read reflects the completed write.
+    if _get(ctx, schema, key) != canonical:
+        raise TaskFailed(f"gsettings {schema} {key} did not change to {text}")
     return ctx.changed(call)
 
 
@@ -102,6 +110,8 @@ def _reset(ctx: TaskContext, schema: str, key: str) -> KeyResult:
     if ctx.dry_run:
         return call
     ctx.run("gsettings", "reset", schema, key, sudo=False)
+    if _get(ctx, schema, key) != default:
+        raise TaskFailed(f"gsettings {schema} {key} did not reset to the schema default")
     return call
 
 

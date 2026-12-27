@@ -46,8 +46,6 @@ sysctl.key("kernel.panic", state="absent", file="/etc/sysctl.d/99-kitup.conf")
   value is not changed; it persists until the next reboot.
 - The runtime value is set before the file is written, so a rejected
   `sysctl -w` (for example a read-only key) leaves the file untouched.
-- After `sysctl -w`, the runtime value is read back to confirm it converged.
-  If the kernel clamped or ignored the value, the task fails.
 
 ## Notes
 

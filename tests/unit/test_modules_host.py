@@ -47,7 +47,6 @@ def test_hostname_matching_clearing_and_managing_static_and_pretty(tmp_path):
     command.responses = [
         response(0, "fedora\n"),
         response(0),
-        response(0, "\n"),
     ]
     ctx = make_host_context(tmp_path, command=command)
 
@@ -56,7 +55,6 @@ def test_hostname_matching_clearing_and_managing_static_and_pretty(tmp_path):
     assert argvs(command) == [
         ["hostnamectl", "hostname", "--pretty"],
         ["hostnamectl", "hostname", "--pretty", ""],
-        ["hostnamectl", "hostname", "--pretty"],
     ]
     assert call_data(ctx.changes[0]) == {"hostnames": {"pretty": ""}}
     assert isinstance(ctx.changes[0], host.HostnameResult)
@@ -67,10 +65,8 @@ def test_hostname_matching_clearing_and_managing_static_and_pretty(tmp_path):
     command.responses = [
         response(0, "fedora\n"),
         response(0),
-        response(0, "workstation\n"),
         response(0, "fedora\n"),
         response(0),
-        response(0, "Workstation\n"),
     ]
     ctx = make_host_context(tmp_path, command=command)
 
@@ -79,10 +75,8 @@ def test_hostname_matching_clearing_and_managing_static_and_pretty(tmp_path):
     assert argvs(command) == [
         ["hostnamectl", "hostname", "--static"],
         ["hostnamectl", "hostname", "--static", "workstation"],
-        ["hostnamectl", "hostname", "--static"],
         ["hostnamectl", "hostname", "--pretty"],
         ["hostnamectl", "hostname", "--pretty", "Workstation"],
-        ["hostnamectl", "hostname", "--pretty"],
     ]
     assert len(ctx.changes) == 1
     assert isinstance(ctx.changes[0], host.HostnameResult)
@@ -178,9 +172,10 @@ def test_hostname_failures(tmp_path):
     with pytest.raises(TaskFailed, match="hostnamectl hostname --static failed"):
         host.hostname("workstation")
 
-    command.responses = [response(0, "fedora\n"), response(0), response(0, "fedora\n")]
+    # a failed mutation propagates its exit status; no read-back follows
+    command.responses = [response(0, "fedora\n"), response(1, stderr="hostnamectl: failed to set hostname\n")]
     make_host_context(tmp_path, command=command)
-    with pytest.raises(TaskFailed, match="static hostname did not change to 'workstation'"):
+    with pytest.raises(TaskFailed, match="command failed with exit code 1"):
         host.hostname("workstation")
 
 
@@ -204,7 +199,6 @@ def test_timezone_matching_and_changing(tmp_path):
     command.responses = [
         response(0, "Timezone=UTC\n"),
         response(0),
-        response(0, "Timezone=Europe/Oslo\n"),
     ]
     ctx = make_host_context(tmp_path, command=command)
 
@@ -213,7 +207,6 @@ def test_timezone_matching_and_changing(tmp_path):
     assert argvs(command) == [
         ["timedatectl", "show", "--property=Timezone"],
         ["timedatectl", "set-timezone", "Europe/Oslo"],
-        ["timedatectl", "show", "--property=Timezone"],
     ]
     assert command.calls[1][1]["sudo"] is True
     assert len(ctx.changes) == 1
@@ -243,13 +236,10 @@ def test_timezone_validation_and_failures(tmp_path):
     with pytest.raises(TaskFailed, match="timedatectl did not report Timezone"):
         host.timezone("Europe/Oslo")
 
-    command.responses = [
-        response(0, "Timezone=UTC\n"),
-        response(0),
-        response(0, "Timezone=UTC\n"),
-    ]
+    # a failed mutation propagates its exit status; no read-back follows
+    command.responses = [response(0, "Timezone=UTC\n"), response(1, stderr="Failed to set time zone\n")]
     make_host_context(tmp_path, command=command)
-    with pytest.raises(TaskFailed, match="time zone did not change to 'Europe/Oslo'"):
+    with pytest.raises(TaskFailed, match="command failed with exit code 1"):
         host.timezone("Europe/Oslo")
 
 
@@ -281,13 +271,14 @@ def test_ntp_matching_changing_and_capability_failures(tmp_path):
     assert ctx.changes == []
 
     command = FakeCommandRunner()
-    command.responses = [response(0, "CanNTP=yes\nNTP=no\n"), response(0)]
+    command.responses = [response(0, "CanNTP=yes\nNTP=no\n"), response(0), response(0, "NTP=yes\n")]
     ctx = make_host_context(tmp_path, command=command)
 
     host.ntp(enabled=True)
     assert argvs(command) == [
         ["timedatectl", "show", "--property=CanNTP", "--property=NTP"],
         ["timedatectl", "set-ntp", "true"],
+        ["timedatectl", "show", "--property=NTP"],
     ]
     assert command.calls[1][1]["sudo"] is True
     assert len(ctx.changes) == 1
@@ -296,16 +287,40 @@ def test_ntp_matching_changing_and_capability_failures(tmp_path):
     assert call_data(ctx.changes[0]) == {"ntp": True}
     assert ctx.changes[0].summary == "enable network time synchronization"
 
-    command.responses = [response(0, "CanNTP=yes\nNTP=yes\n"), response(0)]
+    command.responses = [response(0, "CanNTP=yes\nNTP=yes\n"), response(0), response(0, "NTP=no\n")]
     ctx = make_host_context(tmp_path, command=command)
     host.ntp(enabled=False)
-    assert command.calls[-1][0] == ["timedatectl", "set-ntp", "false"]
+    assert argvs(command)[-2:] == [
+        ["timedatectl", "set-ntp", "false"],
+        ["timedatectl", "show", "--property=NTP"],
+    ]
     assert isinstance(ctx.changes[0], host.NtpResult)
     assert call_data(ctx.changes[0]) == {"ntp": False}
     assert ctx.changes[0].summary == "disable network time synchronization"
 
 
-def test_rtc_local_matching_switching_and_verification_failure(tmp_path):
+def test_ntp_verification_failure_raises_after_a_retry(tmp_path):
+    # set-ntp exits 0 but the NTP property still reads the old value; the
+    # first mismatching read is retried once before failing.
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "CanNTP=yes\nNTP=no\n"),
+        response(0),
+        response(0, "NTP=no\n"),
+        response(0, "NTP=no\n"),
+    ]
+    make_host_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="network time synchronization did not become enabled"):
+        host.ntp(enabled=True)
+
+    assert argvs(command)[-2:] == [
+        ["timedatectl", "show", "--property=NTP"],
+        ["timedatectl", "show", "--property=NTP"],
+    ]
+
+
+def test_rtc_local_matching_and_switching(tmp_path):
     command = FakeCommandRunner()
     command.responses = [response(0, "LocalRTC=no\n")]
     ctx = make_host_context(tmp_path, command=command)
@@ -326,7 +341,6 @@ def test_rtc_local_matching_switching_and_verification_failure(tmp_path):
     command.responses = [
         response(0, "LocalRTC=no\n"),
         response(0),
-        response(0, "LocalRTC=yes\n"),
     ]
     ctx = make_host_context(tmp_path, command=command)
 
@@ -334,7 +348,6 @@ def test_rtc_local_matching_switching_and_verification_failure(tmp_path):
     assert argvs(command) == [
         ["timedatectl", "show", "--property=LocalRTC"],
         ["timedatectl", "set-local-rtc", "1", "--adjust-system-clock"],
-        ["timedatectl", "show", "--property=LocalRTC"],
     ]
     assert command.calls[1][1]["sudo"] is True
     assert len(ctx.changes) == 1
@@ -346,11 +359,10 @@ def test_rtc_local_matching_switching_and_verification_failure(tmp_path):
     command.responses = [
         response(0, "LocalRTC=yes\n"),
         response(0),
-        response(0, "LocalRTC=no\n"),
     ]
     ctx = make_host_context(tmp_path, command=command)
     host.rtc_local(enabled=False)
-    assert command.calls[-2][0] == [
+    assert command.calls[-1][0] == [
         "timedatectl",
         "set-local-rtc",
         "0",
@@ -359,15 +371,12 @@ def test_rtc_local_matching_switching_and_verification_failure(tmp_path):
     assert call_data(ctx.changes[0]) == {"rtc_local": False}
     assert ctx.changes[0].summary == "set RTC to UTC"
 
+    # a failed mutation propagates its exit status; no read-back follows
     command = FakeCommandRunner()
-    command.responses = [
-        response(0, "LocalRTC=no\n"),
-        response(0),
-        response(0, "LocalRTC=no\n"),
-    ]
+    command.responses = [response(0, "LocalRTC=no\n"), response(1, stderr="Failed to set RTC\n")]
     make_host_context(tmp_path, command=command)
 
-    with pytest.raises(TaskFailed, match="RTC mode did not change to local time"):
+    with pytest.raises(TaskFailed, match="command failed with exit code 1"):
         host.rtc_local(enabled=True)
 
 
@@ -425,10 +434,6 @@ def test_locale_changes_all_requested_values_including_language(tmp_path):
             "                  LC_TIME=en_US.UTF-8",
         ),
         response(0),
-        status(
-            "   System Locale: LANG=en_US.UTF-8",
-            "                  LC_TIME=en_GB.UTF-8",
-        ),
     ]
     ctx = make_host_context(tmp_path, command=command)
 
@@ -437,7 +442,6 @@ def test_locale_changes_all_requested_values_including_language(tmp_path):
     assert argvs(command) == [
         ["localectl", "status"],
         ["localectl", "set-locale", "LANG=en_US.UTF-8", "LC_TIME=en_GB.UTF-8"],
-        ["localectl", "status"],
     ]
     assert command.calls[1][1]["sudo"] is True
     assert len(ctx.changes) == 1
@@ -455,10 +459,6 @@ def test_locale_changes_all_requested_values_including_language(tmp_path):
             "                  LANGUAGE=de_DE.UTF-8",
         ),
         response(0),
-        status(
-            "   System Locale: LANG=en_US.UTF-8",
-            "                  LANGUAGE=en_GB.UTF-8",
-        ),
     ]
     ctx = make_host_context(tmp_path, command=command)
 
@@ -480,11 +480,11 @@ def test_locale_validation_and_failures(tmp_path):
     with pytest.raises(TaskFailed, match="localectl status failed"):
         host.locale({"LANG": "en_US.UTF-8"})
 
+    # a failed mutation propagates its exit status; no read-back follows
     command.responses = [
         status("   System Locale: LANG=en_US.UTF-8"),
-        response(0),
-        status("   System Locale: LANG=en_US.UTF-8"),
+        response(1, stderr="Failed to set locale\n"),
     ]
     make_host_context(tmp_path, command=command)
-    with pytest.raises(TaskFailed, match="locale variable LANG did not change"):
+    with pytest.raises(TaskFailed, match="command failed with exit code 1"):
         host.locale({"LANG": "en_GB.UTF-8"})

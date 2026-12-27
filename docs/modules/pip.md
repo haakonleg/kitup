@@ -66,5 +66,5 @@ pip.config("retries", state="absent", scope="user")
 ## Notes
 
 - Requires pip 23.0 or newer.
-- With `state="present"` or `"latest"`, pip decides what needs to change, so specifiers, extras, URLs, and paths behave like a manual `pip install`. Don't use `--force-reinstall`, `--ignore-installed`, or `--target` in `extra_args`: the task cannot confirm the result with them and fails even after a successful install.
+- With `state="present"` or `"latest"`, pip decides what needs to change, so specifiers, extras, URLs, and paths behave like a manual `pip install`. Don't use `--force-reinstall`, `--ignore-installed`, or `--target` in `extra_args`.
 - `config(state="absent")` edits only the selected file. pip still applies the same option from the other config files it loads (site overrides user overrides global), so removing a user-scope option has no effect while the global file defines it.

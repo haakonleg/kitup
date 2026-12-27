@@ -228,7 +228,6 @@ def test_create_user_with_attributes_and_options(tmp_path, monkeypatch):
     assert argvs(store) == [
         ["useradd", "-m", "-u", "1001", "-g", "devs", "-d", "/home/alice", "-s", "/bin/zsh", "alice"],
         ["chpasswd", "-e"],
-        ["getent", "shadow", "alice"],
     ]
     assert store.calls[0][1]["sudo"] is True
     assert store.calls[1][1]["stdin"] == f"alice:{PASSWORD}\n"
@@ -369,7 +368,7 @@ def test_remove_user_scenarios(tmp_path, monkeypatch):
     assert call_data(ctx.changes[0]) == {"user": "alice", "changed_attributes": []}
     assert ctx.changes[0].action == "users.user"
     assert ctx.changes[0].summary == "remove user alice"
-    assert ["userdel", "alice"] in argvs(store)
+    assert argvs(store) == [["userdel", "alice"]]
 
     ctx, store = make_users_context(tmp_path, monkeypatch=monkeypatch)
     users.user("alice", state="absent")

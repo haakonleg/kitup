@@ -58,6 +58,7 @@ def test_changed_set_is_idempotent_on_rerun(tmp_path):
         response(0, "[/]\norg/example/count=5\n"),
         response(0, "0\n"),
         response(0),
+        response(0, "5\n"),
         response(0),
         response(0, "[/]\norg/example/count=5\n"),
         response(0, "5\n"),
@@ -154,7 +155,7 @@ def test_dry_run_does_not_write(tmp_path):
 
 def test_absent_resets_the_key_or_noops_at_the_default(tmp_path):
     command = FakeCommandRunner()
-    command.responses = [response(0, "'dark'\n"), response(0, "'default'\n"), response(0)]
+    command.responses = [response(0, "'dark'\n"), response(0, "'default'\n"), response(0), response(0, "'default'\n")]
     ctx = make_context(tmp_path, command=command)
 
     result = dconf.write("/org/example/theme", state="absent")
@@ -164,6 +165,7 @@ def test_absent_resets_the_key_or_noops_at_the_default(tmp_path):
         ["dconf", "read", "/org/example/theme"],
         ["dconf", "read", "-d", "/org/example/theme"],
         ["dconf", "reset", "/org/example/theme"],
+        ["dconf", "read", "/org/example/theme"],
     ]
     assert call_data(ctx.changes[0]) == {"paths": ["/org/example/theme"], "values": {}}
     assert ctx.changes[0].action == "dconf.write"
@@ -391,16 +393,19 @@ def test_load_is_idempotent_and_reports_only_listed_keys(tmp_path):
 def test_changed_load_writes_the_original_content(tmp_path):
     content = "[/]\na=1\n"
     command = FakeCommandRunner()
-    command.responses = [response(0), response(0, "[/]\na=1\n"), response(0, "2\n"), response(0)]
+    command.responses = [response(0), response(0, "[/]\na=1\n"), response(0, "2\n"), response(0), response(0, "1\n")]
     ctx = make_context(tmp_path, command=command)
 
     result = dconf.load("/org/example/", content)
 
     assert result.changed is True
     assert result.summary == "load 1 key under /org/example/"
-    assert argvs(command)[-1] == ["dconf", "load", "/org/example/"]
-    assert command.calls[-1][1]["stdin"] == content
-    assert command.calls[-1][1]["sudo"] is False
+    assert argvs(command)[-2:] == [
+        ["dconf", "load", "/org/example/"],
+        ["dconf", "read", "/org/example/a"],
+    ]
+    assert command.calls[-2][1]["stdin"] == content
+    assert command.calls[-2][1]["sudo"] is False
     assert len(ctx.changes) == 1
 
 
@@ -530,6 +535,8 @@ def test_multiple_keys_are_set_in_one_call(tmp_path):
         response(0, "2\n"),
         response(0),
         response(0),
+        response(0, "1\n"),
+        response(0, "'x'\n"),
     ]
     ctx = make_context(tmp_path, command=command)
 
@@ -555,6 +562,7 @@ def test_multiple_keys_summarize_changed_and_unchanged_entries(tmp_path):
         response(0, "1\n"),
         response(0, "3\n"),
         response(0),
+        response(0, "2\n"),
     ]
     ctx = make_context(tmp_path, command=command)
 
@@ -566,6 +574,45 @@ def test_multiple_keys_summarize_changed_and_unchanged_entries(tmp_path):
         ["dconf", "write", "/org/example/b", "2"]
     ]
     assert len(ctx.changes) == 1
+
+
+def test_write_verification_failure_raises(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0),
+        response(0, "[/]\norg/example/a=1\n"),
+        response(0, "2\n"),
+        response(0),
+        response(0, "2\n"),
+    ]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match=r"dconf write did not apply: /org/example/a"):
+        dconf.write("/org/example/a", 1)
+
+
+def test_load_verification_failure_raises(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0),
+        response(0, "[/]\na=1\n"),
+        response(0, "2\n"),
+        response(0),
+        response(0, "2\n"),
+    ]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match=r"dconf load did not apply under /org/example/: /org/example/a"):
+        dconf.load("/org/example/", "[/]\na=1\n")
+
+
+def test_reset_verification_failure_raises(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(0, "'dark'\n"), response(0, "'default'\n"), response(0), response(0, "'dark'\n")]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match=r"dconf /org/example/theme did not reset to the default value"):
+        dconf.write("/org/example/theme", state="absent")
 
 
 def test_load_canonicalizes_groups_relative_to_the_directory(tmp_path):
@@ -587,6 +634,7 @@ def test_write_and_load_results_have_a_typed_schema_across_branches(tmp_path):
         response(0, "[/]\norg/example/a='dark'\n"),
         response(0, "'light'\n"),
         response(0),
+        response(0, "'dark'\n"),
     ]
     make_context(tmp_path, command=command)
     set_changed = dconf.write("/org/example/a", "dark")
@@ -597,7 +645,7 @@ def test_write_and_load_results_have_a_typed_schema_across_branches(tmp_path):
     set_unchanged = dconf.write("/org/example/a", "dark")
 
     command = FakeCommandRunner()
-    command.responses = [response(0, "'dark'\n"), response(0, "'default'\n"), response(0)]
+    command.responses = [response(0, "'dark'\n"), response(0, "'default'\n"), response(0), response(0, "'default'\n")]
     make_context(tmp_path, command=command)
     reset_changed = dconf.write("/org/example/a", state="absent")
 

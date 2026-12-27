@@ -1,4 +1,10 @@
-"""Systemd unit management."""
+"""Systemd unit management.
+
+Mutations are verified by re-reading the unit state afterwards, because
+``systemctl`` can exit 0 without the desired effect: a start job finishes
+before the exec outcome is known, and enable/disable on a static unit is a
+silent no-op.
+"""
 
 from dataclasses import dataclass, field
 from typing import Final, Literal
@@ -38,7 +44,7 @@ _PAST_TENSE: Final = {
     "stop": "stopped",
 }
 
-_SHOW_PROPERTIES: Final = ("LoadState", "ActiveState", "UnitFileState", "LoadError")
+_SHOW_PROPERTIES: Final = ("LoadState", "ActiveState", "UnitFileState", "LoadError", "Type")
 
 
 @dataclass(slots=True, kw_only=True)
@@ -85,6 +91,9 @@ def unit(
             if not ctx.dry_run:
                 ctx.run(*base, action, unit, sudo=scope == "system")
 
+    if actions and not ctx.dry_run:
+        _verify(ctx, base, unit, actions=actions, enabled=enabled, desired=desired)
+
     if not actions:
         wanted: list[str] = []
         if enabled is not None:
@@ -112,6 +121,30 @@ def daemon_reload(*, scope: str = "system") -> DaemonReloadResult:
         return ctx.changed(DaemonReloadResult(changed=True, summary=f"would reload systemd ({scope})", scope=scope))
     ctx.run(*base, "daemon-reload", sudo=scope == "system")
     return ctx.changed(DaemonReloadResult(changed=True, summary=f"reload systemd ({scope})", scope=scope))
+
+
+def _verify(
+    ctx: TaskContext, base: list[str], unit: str, *, actions: list[str], enabled: bool | None, desired: bool | None
+) -> None:
+    """Re-read a mutated unit and fail when the desired state did not take.
+
+    A oneshot start job reports the exec outcome through its exit status,
+    and a completed oneshot legitimately ends inactive, so the ActiveState
+    of a oneshot is not re-checked after start.
+    """
+    properties = _show(ctx, base, unit)
+    if enabled is not None and ("enable" in actions or "disable" in actions):
+        state = properties["UnitFileState"]
+        if (state in _ENABLED_STATES) != enabled:
+            wanted = "enabled" if enabled else "disabled"
+            raise TaskFailed(f"systemd unit {unit} did not become {wanted}: UnitFileState={state}")
+    if desired is not None and ("start" in actions or "stop" in actions):
+        oneshot_start = properties["Type"] == "oneshot" and "start" in actions
+        if not oneshot_start:
+            active_state = properties["ActiveState"]
+            if (active_state == "active") != desired:
+                wanted = "active" if desired else "inactive"
+                raise TaskFailed(f"systemd unit {unit} did not become {wanted}: ActiveState={active_state}")
 
 
 def _command(ctx: TaskContext, scope: str) -> list[str]:

@@ -170,7 +170,6 @@ def test_existing_repo_behind_remote_is_updated(tmp_path):
         response(0, ""),
         response(0),
         response(0),
-        response(0, f"{NEW}\n"),
     ]
 
     git.repo(URL, dest)
@@ -184,7 +183,6 @@ def test_existing_repo_behind_remote_is_updated(tmp_path):
         ["git", "-C", str(dest), "status", "--porcelain", "--untracked-files=no"],
         ["git", "-C", str(dest), "checkout", "--force", "HEAD"],
         ["git", "-C", str(dest), "reset", "--hard", NEW],
-        ["git", "-C", str(dest), "rev-parse", "HEAD"],
     ]
     assert len(ctx.changes) == 1
     assert call_data(ctx.changes[0]) == {
@@ -290,7 +288,6 @@ def test_dirty_worktree_handling_and_force(tmp_path):
         response(0, ""),
         response(0),
         response(0),
-        response(0, f"{NEW}\n"),
     ]
 
     git.repo(URL, dest)
@@ -317,7 +314,6 @@ def test_dirty_worktree_handling_and_force(tmp_path):
         response(0, f"{OLD}\n"),
         response(0),
         response(0),
-        response(0, f"{NEW}\n"),
     ]
 
     git.repo(URL, forced, force=True)
@@ -330,7 +326,6 @@ def test_dirty_worktree_handling_and_force(tmp_path):
         ["git", "-C", str(forced), "rev-parse", "HEAD"],
         ["git", "-C", str(forced), "checkout", "--force", "HEAD"],
         ["git", "-C", str(forced), "reset", "--hard", NEW],
-        ["git", "-C", str(forced), "rev-parse", "HEAD"],
     ]
     assert len(ctx.changes) == 1
 
@@ -363,7 +358,6 @@ def test_remote_url_changes_update_fetch_and_reconcile_urls(tmp_path):
         response(0, ""),
         response(0),
         response(0),
-        response(0, f"{NEW}\n"),
     ]
 
     git.repo(URL, changed, update=False)
@@ -378,7 +372,6 @@ def test_remote_url_changes_update_fetch_and_reconcile_urls(tmp_path):
         ["git", "-C", str(changed), "status", "--porcelain", "--untracked-files=no"],
         ["git", "-C", str(changed), "checkout", "--force", "HEAD"],
         ["git", "-C", str(changed), "reset", "--hard", NEW],
-        ["git", "-C", str(changed), "rev-parse", "HEAD"],
     ]
     assert [change.summary for change in ctx.changes] == [
         f"set remote URL of {changed} to {URL}; update {changed} {OLD[:12]}..{NEW[:12]}",

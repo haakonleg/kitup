@@ -1,4 +1,4 @@
-"""Ansible-style Jinja2 filters and tests used by kitup templates."""
+"""Jinja2 filters and tests used by kitup templates."""
 
 import base64
 import datetime
@@ -271,7 +271,7 @@ def _to_datetime(value: Any, format: str | None = None) -> datetime.datetime:
     if isinstance(value, datetime.datetime):
         return value
     pattern = _DEFAULT_DATETIME_FORMAT if format is None else format
-    return datetime.datetime.strptime(str(value), pattern)  # noqa: DTZ007 - Ansible-compatible naive datetimes
+    return datetime.datetime.strptime(str(value), pattern)  # noqa: DTZ007 - naive datetimes are intentional
 
 
 def _strftime(value: Any, format: str) -> str:

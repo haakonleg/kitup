@@ -15,7 +15,7 @@ Ensure an image is present locally or absent.
 
 - `name` — local image name.
 - `source` — optional transport-qualified pull source such as
-  `oci-archive:...`. The pull is verified against `name`.
+  `oci-archive:...`.
 - `state` — `"present"` or `"absent"`.
 - `pull` — `"missing"` pulls only when the image is absent, `"always"`
   re-pulls even when it is present, and `"never"` fails when it is absent.
@@ -24,9 +24,8 @@ Ensure an image is present locally or absent.
 - `timeout` — command timeout in seconds.
 - `sudo=True` — run as root.
 
-Pulls without `source` are not verified afterwards because short-name
-resolution may store the image under a different local name. Pulls with
-`source` are verified against `name`. Removals are verified.
+Pulls without `source` may store the image under a different local name
+after short-name resolution.
 
 ### Result fields
 
@@ -110,8 +109,6 @@ Ensure a container is created, started, stopped, or absent.
 - `name` — container name.
 - `state` — `"present"` creates without starting, `"started"` creates and
   starts, `"stopped"` stops a running container, and `"absent"` removes it.
-  `"started"` verifies that the container is running immediately after the
-  start command.
 - `image` — required when the container must be created.
 - `command` — a string split with shell quoting rules, or an argv sequence.
 - `options` — Podman option mapping. Keys are normalized to `--flag` form;

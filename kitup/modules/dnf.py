@@ -1,4 +1,7 @@
-"""RPM package, package-group, repository, and dnf.conf configuration management."""
+"""RPM package, package-group, repository, and dnf.conf configuration management.
+
+Package mutations are verified by re-querying the RPM database afterwards.
+"""
 
 import re
 from collections.abc import Iterable, Sequence
@@ -227,11 +230,7 @@ def _ensure_absent(
 def autoremove() -> AutoremoveResult:
     """Remove unused package dependencies."""
     ctx = current_context()
-    unneeded = _query_package_names(
-        ctx,
-        ["repoquery", "--unneeded", "--quiet", "--queryformat", "%{name}\n"],
-        "could not list unneeded packages",
-    )
+    unneeded = _unneeded_packages(ctx)
     if not unneeded:
         return ctx.changed(AutoremoveResult(changed=False, summary="ensure no unneeded packages"))
 
@@ -240,6 +239,11 @@ def autoremove() -> AutoremoveResult:
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run(_dnf_command(ctx), "autoremove", "-y", sudo=True)
+    remaining = _unneeded_packages(ctx)
+    if remaining:
+        # Protected packages such as the running kernel can legitimately
+        # stay unneeded, so the gap is surfaced rather than failed.
+        ctx.note(f"packages still unneeded after autoremove: {', '.join(remaining)}")
     return ctx.changed(call)
 
 
@@ -363,6 +367,9 @@ def rpm(sources: str | Path | Iterable[str | Path]) -> RpmResult:
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run(_dnf_command(ctx), "install", "-y", *wanted, sudo=True)
+    remaining = _missing_packages(ctx, missing)
+    if remaining:
+        raise TaskFailed(f"packages still missing after install: {', '.join(remaining)}")
     return ctx.changed(call)
 
 
@@ -511,6 +518,14 @@ def _dnf_probe(ctx: TaskContext, args: list[str], message: str) -> str:
 def _query_package_names(ctx: TaskContext, args: list[str], message: str) -> list[str]:
     output = _dnf_probe(ctx, args, message)
     return unique_strings(line.strip() for line in output.splitlines() if line.strip())
+
+
+def _unneeded_packages(ctx: TaskContext) -> list[str]:
+    return _query_package_names(
+        ctx,
+        ["repoquery", "--unneeded", "--quiet", "--queryformat", "%{name}\n"],
+        "could not list unneeded packages",
+    )
 
 
 def _repo_filename(source: str | Path | None, name: str | None) -> str:

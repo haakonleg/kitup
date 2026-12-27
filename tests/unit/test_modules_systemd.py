@@ -5,7 +5,7 @@ from kitup.modules import systemd
 
 from .helpers import FakeCommandRunner, FakeSudo, argvs, call_data, make_context, response
 
-_SHOW_PROPERTIES = ["-p", "LoadState", "-p", "ActiveState", "-p", "UnitFileState", "-p", "LoadError"]
+_SHOW_PROPERTIES = ["-p", "LoadState", "-p", "ActiveState", "-p", "UnitFileState", "-p", "LoadError", "-p", "Type"]
 
 
 def show_argv(unit, scope="system"):
@@ -13,11 +13,11 @@ def show_argv(unit, scope="system"):
     return [*base, "show", unit, *_SHOW_PROPERTIES]
 
 
-def show(load="loaded", active="inactive", unit_file="disabled", load_error=""):
+def show(load="loaded", active="inactive", unit_file="disabled", load_error="", unit_type="simple"):
     """Script a ``systemctl show`` answer."""
     return response(
         0,
-        f"LoadState={load}\nActiveState={active}\nUnitFileState={unit_file}\nLoadError={load_error}\n",
+        f"LoadState={load}\nActiveState={active}\nUnitFileState={unit_file}\nLoadError={load_error}\nType={unit_type}\n",
     )
 
 
@@ -32,7 +32,7 @@ def test_unit_noop_enable_start_and_idempotency(tmp_path):
     assert ctx.changes == []
 
     command = FakeCommandRunner()
-    command.responses = [show(), response(0), response(0)]
+    command.responses = [show(), response(0), response(0), show(unit_file="enabled", active="active")]
     ctx = make_context(tmp_path, command=command)
 
     first = systemd.unit("sshd.service", enabled=True, state="started")
@@ -43,6 +43,7 @@ def test_unit_noop_enable_start_and_idempotency(tmp_path):
         show_argv("sshd.service"),
         ["systemctl", "enable", "sshd.service"],
         ["systemctl", "start", "sshd.service"],
+        show_argv("sshd.service"),
     ]
     assert command.calls[1][1]["sudo"] is True
     assert command.calls[2][1]["sudo"] is True
@@ -51,7 +52,7 @@ def test_unit_noop_enable_start_and_idempotency(tmp_path):
     command.responses = [show(unit_file="enabled", active="active")]
     second = systemd.unit("sshd.service", enabled=True, state="started")
 
-    assert argvs(command)[3:] == [show_argv("sshd.service")]
+    assert argvs(command)[4:] == [show_argv("sshd.service")]
     assert second.changed is False
     assert isinstance(second, systemd.UnitResult)
     assert second.summary == "ensure sshd.service is enabled and started"
@@ -59,7 +60,12 @@ def test_unit_noop_enable_start_and_idempotency(tmp_path):
 
 def test_disable_and_stop(tmp_path):
     command = FakeCommandRunner()
-    command.responses = [show(unit_file="enabled", active="active"), response(0), response(0)]
+    command.responses = [
+        show(unit_file="enabled", active="active"),
+        response(0),
+        response(0),
+        show(unit_file="disabled", active="inactive"),
+    ]
     make_context(tmp_path, command=command)
 
     systemd.unit("sshd.service", enabled=False, state="stopped")
@@ -70,7 +76,7 @@ def test_disable_and_stop(tmp_path):
 
 def test_user_scope_uses_user_commands_and_refuses_root(tmp_path):
     command = FakeCommandRunner()
-    command.responses = [show(), response(0), response(0)]
+    command.responses = [show(), response(0), response(0), show(unit_file="enabled", active="active")]
     make_context(tmp_path, command=command)
 
     systemd.unit("app.service", enabled=True, state="started", scope="user")
@@ -122,6 +128,72 @@ def test_dry_run_does_not_enable_or_start(tmp_path):
         "scope": "system",
         "actions": ["enable", "start"],
     }
+
+
+def test_enable_verification_failure_raises(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [show(), response(0), show(unit_file="disabled")]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match=r"sshd\.service did not become enabled: UnitFileState=disabled"):
+        systemd.unit("sshd.service", enabled=True)
+
+
+def test_start_verification_failure_raises(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [show(), response(0), show(active="failed")]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match=r"sshd\.service did not become active: ActiveState=failed"):
+        systemd.unit("sshd.service", state="started")
+
+
+def test_stop_verification_failure_raises(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [show(active="active"), response(0), show(active="active")]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match=r"sshd\.service did not become inactive: ActiveState=active"):
+        systemd.unit("sshd.service", state="stopped")
+
+
+def test_disable_on_a_static_unit_fails_verification(tmp_path):
+    # systemctl disable exits 0 on a static unit without changing anything,
+    # so the read-back surfaces the unachievable desired state.
+    command = FakeCommandRunner()
+    command.responses = [
+        show(unit_file="static", active="active"),
+        response(0),
+        response(0),
+        show(unit_file="static", active="inactive"),
+    ]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match=r"sshd\.service did not become disabled: UnitFileState=static"):
+        systemd.unit("sshd.service", enabled=False, state="stopped")
+
+
+def test_oneshot_start_trusts_the_exit_status(tmp_path):
+    # A oneshot start job reports the exec outcome through its exit status,
+    # and a completed oneshot legitimately ends inactive, so ActiveState is
+    # not re-checked after start.
+    command = FakeCommandRunner()
+    command.responses = [
+        show(active="inactive", unit_type="oneshot"),
+        response(0),
+        show(active="inactive", unit_type="oneshot"),
+    ]
+    ctx = make_context(tmp_path, command=command)
+
+    result = systemd.unit("backup.service", state="started")
+
+    assert result.changed is True
+    assert argvs(command) == [
+        show_argv("backup.service"),
+        ["systemctl", "start", "backup.service"],
+        show_argv("backup.service"),
+    ]
+    assert len(ctx.changes) == 1
 
 
 def test_daemon_reload_dry_run_and_real_change(tmp_path):
