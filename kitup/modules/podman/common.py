@@ -8,11 +8,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, Literal
 
-from ..._utils.executables import require_command
-from ..._utils.paths import expand_path
-from ..._utils.validation import normalize_strings, require_success, require_text, require_texts, unique_strings
 from ...context import TaskContext
 from ...errors import TaskFailed
+from ...utils.executables import require_command
+from ...utils.paths import expand_path
+from ...utils.validation import normalize_strings, require_success, require_text, require_texts, unique_strings
 
 type PullPolicy = Literal["missing", "always", "never"]
 type ContainerState = Literal["present", "started", "stopped", "absent"]

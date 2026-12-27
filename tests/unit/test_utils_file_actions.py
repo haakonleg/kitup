@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from kitup._utils import file_actions
 from kitup.context import TaskContext
 from kitup.errors import TaskFailed
 from kitup.results import CallResult
+from kitup.utils import file_actions
 
 from .helpers import make_context
 

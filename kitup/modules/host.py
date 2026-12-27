@@ -4,9 +4,13 @@ from collections.abc import Mapping
 from typing import Final, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .._utils.locale import parsable_env
-from .._utils.text import parse_properties
-from .._utils.validation import (
+from ..context import TaskContext, current_context
+from ..errors import TaskFailed
+from ..registry import module
+from ..results import CallResult
+from ..utils.locale import parsable_env
+from ..utils.text import parse_properties
+from ..utils.validation import (
     has_control_characters,
     require_bool,
     require_choice,
@@ -14,10 +18,6 @@ from .._utils.validation import (
     require_success,
     require_text,
 )
-from ..context import TaskContext, current_context
-from ..errors import TaskFailed
-from ..registry import module
-from ..results import CallResult
 
 module("host", "Hostname, time zone, NTP, RTC, and locale.")
 

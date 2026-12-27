@@ -1,6 +1,5 @@
 from kitup import condition
 from kitup import vars as ambient_vars
-from kitup._utils.importer import load_task_module
 from kitup.context import current_context, memo
 from kitup.errors import PrivilegeError, TaskFailed
 from kitup.modules import command
@@ -8,6 +7,7 @@ from kitup.registry import Bundle, side_effect
 from kitup.resolver import resolve
 from kitup.results import Status
 from kitup.runner import Runner
+from kitup.utils.importer import load_task_module
 from kitup.variables import Vars
 
 from .helpers import (

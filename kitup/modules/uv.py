@@ -14,12 +14,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal
 
-from .._utils import file_actions
-from .._utils import toml as toml_ops
-from .._utils.executables import require_command
-from .._utils.paths import expand_path
-from .._utils.pep508 import Requirement, normalize_dist_name, normalize_specifier, parse_requirement
-from .._utils.validation import (
+from ..context import TaskContext, current_context
+from ..errors import TaskFailed
+from ..registry import module
+from ..results import CallResult, format_items
+from ..utils import file_actions
+from ..utils import toml as toml_ops
+from ..utils.executables import require_command
+from ..utils.paths import expand_path
+from ..utils.pep508 import Requirement, normalize_dist_name, normalize_specifier, parse_requirement
+from ..utils.validation import (
     State,
     normalize_extra_args,
     normalize_strings,
@@ -33,10 +37,6 @@ from .._utils.validation import (
     require_texts,
     unique_strings,
 )
-from ..context import TaskContext, current_context
-from ..errors import TaskFailed
-from ..registry import module
-from ..results import CallResult, format_items
 
 module("uv", "uv project dependencies, per-user CLI tools, and uv.toml options.")
 

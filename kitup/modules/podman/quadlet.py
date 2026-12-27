@@ -4,17 +4,17 @@ import shlex
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from ..._utils import file_actions
-from ..._utils.validation import (
+from ...context import current_context
+from ...errors import TaskFailed
+from ...results import CallResult
+from ...utils import file_actions
+from ...utils.validation import (
     normalize_mode,
     require_non_negative_int,
     require_scope,
     require_single_line,
     require_text,
 )
-from ...context import current_context
-from ...errors import TaskFailed
-from ...results import CallResult
 from .common import (
     NATIVE_QUADLET_KEYS,
     QUADLET_KEY,

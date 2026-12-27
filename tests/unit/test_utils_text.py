@@ -1,4 +1,4 @@
-from kitup._utils.text import parse_properties, strip_controls
+from kitup.utils.text import parse_properties, strip_controls
 
 
 def test_strip_controls_strips_c0_controls():

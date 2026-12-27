@@ -22,7 +22,7 @@ from .helpers import (
 @pytest.fixture(autouse=True)
 def dnf5(monkeypatch):
     monkeypatch.setattr(
-        "kitup._utils.executables.shutil.which",
+        "kitup.utils.executables.shutil.which",
         lambda name: "dnf5" if name == "dnf5" else None,
     )
 

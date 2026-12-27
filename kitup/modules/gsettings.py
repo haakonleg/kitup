@@ -4,13 +4,13 @@ import tempfile
 from collections.abc import Mapping
 from typing import Any
 
-from .._utils import gvariant
-from .._utils.locale import parsable_env
-from .._utils.validation import State, require_no_leading_dash, require_state, require_text
 from ..context import TaskContext, current_context
 from ..errors import TaskFailed
 from ..registry import module
 from ..results import CallResult
+from ..utils import gvariant
+from ..utils.locale import parsable_env
+from ..utils.validation import State, require_no_leading_dash, require_state, require_text
 
 module("gsettings", "GNOME settings.")
 

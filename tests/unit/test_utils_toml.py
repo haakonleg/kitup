@@ -2,8 +2,8 @@ import tomllib
 
 import pytest
 
-from kitup._utils import toml
 from kitup.errors import TaskFailed
+from kitup.utils import toml
 
 from .helpers import call_data, local_sudo_context, make_context
 

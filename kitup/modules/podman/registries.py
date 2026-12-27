@@ -3,10 +3,13 @@
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-from ..._utils import file_actions
-from ..._utils.paths import expand_path
-from ..._utils.toml import toml_string
-from ..._utils.validation import (
+from ...context import TaskContext, current_context
+from ...errors import TaskFailed
+from ...results import CallResult
+from ...utils import file_actions
+from ...utils.paths import expand_path
+from ...utils.toml import toml_string
+from ...utils.validation import (
     State,
     normalize_mode,
     normalize_strings,
@@ -19,9 +22,6 @@ from ..._utils.validation import (
     require_texts,
     unique_strings,
 )
-from ...context import TaskContext, current_context
-from ...errors import TaskFailed
-from ...results import CallResult
 from .common import (
     default_dir,
     podman,

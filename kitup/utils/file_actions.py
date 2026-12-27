@@ -1,6 +1,6 @@
 """Context-aware filesystem actions shared by built-in modules.
 
-These helpers build on :mod:`kitup._utils.file_primitives` and add
+These helpers build on :mod:`kitup.utils.file_primitives` and add
 ``TaskContext`` behavior: dry runs, privileged-worker routing, diffs, and
 ``CallResult`` construction. They are not embedded in the worker.
 """
@@ -14,9 +14,9 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final, cast
 
-from .._privileged.protocol import Request
 from ..context import TaskContext
 from ..errors import TaskFailed
+from ..privileged.protocol import Request
 from ..results import CallResult
 from . import ini as ini_ops
 from .file_primitives import (

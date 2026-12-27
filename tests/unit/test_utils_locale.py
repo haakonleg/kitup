@@ -2,8 +2,8 @@
 
 import pytest
 
-from kitup._utils.locale import parsable_env, parsable_locale
 from kitup.errors import TaskFailed
+from kitup.utils.locale import parsable_env, parsable_locale
 
 from .helpers import FakeCommandRunner, completed, make_context
 

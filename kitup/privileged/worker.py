@@ -1,6 +1,6 @@
 """Privileged worker server.
 
-This module is embedded with ``protocol.py`` and ``_utils/file_primitives.py`` into a
+This module is embedded with ``protocol.py`` and ``utils/file_primitives.py`` into a
 single ``python -c`` script. Keep it standard-library-only, free of runtime
 package imports, and without a ``__main__`` guard.
 """
@@ -12,7 +12,7 @@ import sys
 from typing import TYPE_CHECKING, Any, BinaryIO, Final, NamedTuple
 
 if TYPE_CHECKING:
-    from .._utils.file_primitives import (
+    from ..utils.file_primitives import (
         CHUNK_SIZE,
         apply_metadata,
         atomic_write_path,

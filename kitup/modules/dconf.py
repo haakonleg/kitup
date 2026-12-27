@@ -5,12 +5,12 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Final, overload
 
-from .._utils import gvariant
-from .._utils.validation import State, has_control_characters, require_path, require_state, require_text
 from ..context import TaskContext, current_context
 from ..errors import TaskFailed
 from ..registry import module
 from ..results import CallResult
+from ..utils import gvariant
+from ..utils.validation import State, has_control_characters, require_path, require_state, require_text
 
 module("dconf", "dconf database keys and subtrees (no schema required).")
 

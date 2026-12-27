@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from kitup._utils import http as kitup_http
+from kitup.utils import http as kitup_http
 
 from .helpers import serve_http
 

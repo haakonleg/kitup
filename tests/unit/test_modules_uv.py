@@ -22,7 +22,7 @@ UV = "/usr/bin/uv"
 
 @pytest.fixture(autouse=True)
 def uv_on_path(monkeypatch):
-    monkeypatch.setattr("kitup._utils.executables.shutil.which", lambda name: UV if name == "uv" else None)
+    monkeypatch.setattr("kitup.utils.executables.shutil.which", lambda name: UV if name == "uv" else None)
 
 
 def write_pyproject(project, body: str = "[]") -> None:
@@ -561,7 +561,7 @@ def test_dependencies_validates_arguments(tmp_path):
 
 def test_missing_uv_and_tool_dir_probe_failures(tmp_path, monkeypatch):
     # a missing uv is reported for both dependency and tool operations
-    monkeypatch.setattr("kitup._utils.executables.shutil.which", lambda name: None)
+    monkeypatch.setattr("kitup.utils.executables.shutil.which", lambda name: None)
     make_context(tmp_path, command=FakeCommandRunner())
 
     with pytest.raises(TaskFailed, match="uv is required but was not found"):
@@ -569,7 +569,7 @@ def test_missing_uv_and_tool_dir_probe_failures(tmp_path, monkeypatch):
     with pytest.raises(TaskFailed, match="uv is required but was not found"):
         uv.tools(["ruff"])
 
-    monkeypatch.setattr("kitup._utils.executables.shutil.which", lambda name: UV if name == "uv" else None)
+    monkeypatch.setattr("kitup.utils.executables.shutil.which", lambda name: UV if name == "uv" else None)
 
     # a failing tool dir probe distinguishes a broken uv from an unreadable tools dir
     command = FakeCommandRunner()

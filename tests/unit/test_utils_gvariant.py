@@ -2,8 +2,8 @@
 
 import pytest
 
-from kitup._utils import gvariant
 from kitup.errors import TaskFailed
+from kitup.utils import gvariant
 
 # Python value, the text ``gvariant.format_value`` produces for it, and the
 # canonical text that ``gsettings get`` prints for it after a round-trip through

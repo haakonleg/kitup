@@ -4,13 +4,13 @@ import re
 from pathlib import Path
 from typing import Any, Final
 
-from .._utils import file_actions, ini
-from .._utils.paths import expand_path
-from .._utils.validation import State, require_state, require_text
 from ..context import TaskContext, current_context
 from ..errors import TaskFailed
 from ..registry import module
 from ..results import CallResult
+from ..utils import file_actions, ini
+from ..utils.paths import expand_path
+from ..utils.validation import State, require_state, require_text
 
 module("sysctl", "Kernel parameters at runtime and in sysctl files.")
 

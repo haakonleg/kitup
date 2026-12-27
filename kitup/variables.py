@@ -6,11 +6,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Final
 
-from ._utils.importer import load_var_module
-from ._utils.mapping import wrap_attr
-from ._utils.paths import expand_path
 from .errors import VarsError
 from .registry import Bundle
+from .utils.importer import load_var_module
+from .utils.mapping import wrap_attr
+from .utils.paths import expand_path
 
 _RESERVED_NAMES: Final = frozenset({"get", "require"})
 

@@ -2,8 +2,12 @@
 
 from collections.abc import Iterable
 
-from .._utils.executables import require_command
-from .._utils.validation import (
+from ..context import TaskContext, current_context
+from ..errors import TaskFailed
+from ..registry import module
+from ..results import CallResult, format_items
+from ..utils.executables import require_command
+from ..utils.validation import (
     State,
     normalize_strings,
     require_bool,
@@ -16,10 +20,6 @@ from .._utils.validation import (
     require_texts,
     unique_strings,
 )
-from ..context import TaskContext, current_context
-from ..errors import TaskFailed
-from ..registry import module
-from ..results import CallResult, format_items
 
 module("flatpak", "Flatpak remotes, applications, and runtimes.")
 

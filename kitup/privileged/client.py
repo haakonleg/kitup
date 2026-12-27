@@ -11,8 +11,8 @@ from functools import lru_cache
 from importlib import resources
 from typing import IO, TYPE_CHECKING, override
 
-from .. import PACKAGE_NAME
 from ..errors import TaskFailed
+from ..version import PACKAGE_NAME
 from .protocol import MAX_HEADER_BYTES, READY, Request, Response
 
 if TYPE_CHECKING:
@@ -308,7 +308,7 @@ class PrivilegedWorker:
 @lru_cache(maxsize=1)
 def _embedded_script() -> str:
     protocol = _read_source(__package__, "protocol.py")
-    primitives = _read_source(f"{PACKAGE_NAME}._utils", "file_primitives.py")
+    primitives = _read_source(f"{PACKAGE_NAME}.utils", "file_primitives.py")
     worker = _read_source(__package__, "worker.py")
     return f"{protocol.strip()}\n\n{primitives.strip()}\n\n{worker.strip()}\n\nmain()\n"
 

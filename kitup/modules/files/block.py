@@ -2,9 +2,12 @@
 
 from pathlib import Path
 
-from ..._utils import file_actions
-from ..._utils.paths import expand_path
-from ..._utils.validation import (
+from ...context import current_context
+from ...errors import TaskFailed
+from ...results import CallResult
+from ...utils import file_actions
+from ...utils.paths import expand_path
+from ...utils.validation import (
     State,
     require_bool,
     require_path,
@@ -12,9 +15,6 @@ from ..._utils.validation import (
     require_state,
     require_text,
 )
-from ...context import current_context
-from ...errors import TaskFailed
-from ...results import CallResult
 
 
 def block(path: str | Path, marker: str, content: str, *, state: State = "present", sudo: bool = False) -> CallResult:

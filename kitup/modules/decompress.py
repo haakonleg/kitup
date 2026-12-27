@@ -17,9 +17,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, Any, Final, Literal
 
-from .._utils import file_actions
-from .._utils.file_actions import PathPolicy, require_path_kind
-from .._utils.file_primitives import (
+from ..context import TaskContext, current_context
+from ..errors import TaskFailed
+from ..registry import module
+from ..results import CallResult
+from ..utils import file_actions
+from ..utils.file_actions import PathPolicy, require_path_kind
+from ..utils.file_primitives import (
     CHUNK_SIZE,
     TempFileError,
     apply_metadata,
@@ -29,12 +33,8 @@ from .._utils.file_primitives import (
     stage_path,
     symlink_path,
 )
-from .._utils.paths import expand_path
-from .._utils.validation import normalize_mode, normalize_strings, require_non_negative_int, require_path, require_text
-from ..context import TaskContext, current_context
-from ..errors import TaskFailed
-from ..registry import module
-from ..results import CallResult
+from ..utils.paths import expand_path
+from ..utils.validation import normalize_mode, normalize_strings, require_non_negative_int, require_path, require_text
 
 module("decompress", "Archive extraction and single-file decompression.")
 

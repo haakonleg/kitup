@@ -9,11 +9,11 @@ from typing import Any, Final
 from urllib.error import HTTPError
 from urllib.parse import quote
 
-from .._utils.http import open_url, read_bytes
-from .._utils.validation import has_control_characters, require_text, require_timeout
 from ..context import current_context
 from ..errors import TaskFailed
 from ..registry import module
+from ..utils.http import open_url, read_bytes
+from ..utils.validation import has_control_characters, require_text, require_timeout
 
 module("github_release", "Public GitHub release metadata and assets.")
 

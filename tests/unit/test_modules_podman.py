@@ -28,7 +28,7 @@ UNIT = "[Unit]\nDescription=test\n\n[Service]\nExecStart=/usr/bin/podman start e
 @pytest.fixture(autouse=True)
 def podman_available(monkeypatch):
     monkeypatch.setattr(
-        "kitup._utils.executables.shutil.which",
+        "kitup.utils.executables.shutil.which",
         lambda name: PODMAN if name == "podman" else None,
     )
 
@@ -1463,7 +1463,7 @@ def test_invalid_arguments_are_rejected(tmp_path):
 
 
 def test_missing_podman_binary_is_rejected(tmp_path, monkeypatch):
-    monkeypatch.setattr("kitup._utils.executables.shutil.which", lambda name: None)
+    monkeypatch.setattr("kitup.utils.executables.shutil.which", lambda name: None)
     context(tmp_path)
 
     with pytest.raises(TaskFailed, match="podman is required"):

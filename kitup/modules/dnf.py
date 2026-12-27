@@ -6,12 +6,16 @@ from pathlib import Path
 from typing import Final
 from urllib.parse import urlparse
 
-from .._utils import file_actions
-from .._utils import ini as ini_ops
-from .._utils.executables import require_command
-from .._utils.locale import parsable_env
-from .._utils.paths import expand_path
-from .._utils.validation import (
+from ..context import TaskContext, current_context
+from ..errors import TaskFailed
+from ..registry import module
+from ..results import CallResult, format_items
+from ..utils import file_actions
+from ..utils import ini as ini_ops
+from ..utils.executables import require_command
+from ..utils.locale import parsable_env
+from ..utils.paths import expand_path
+from ..utils.validation import (
     State,
     normalize_strings,
     require_bool,
@@ -24,10 +28,6 @@ from .._utils.validation import (
     require_texts,
     unique_strings,
 )
-from ..context import TaskContext, current_context
-from ..errors import TaskFailed
-from ..registry import module
-from ..results import CallResult, format_items
 
 module("dnf", "RPM packages, groups, repositories, COPR, and dnf.conf options.")
 

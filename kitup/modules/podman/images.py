@@ -3,7 +3,10 @@
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from ..._utils.validation import (
+from ...context import current_context
+from ...errors import TaskFailed
+from ...results import CallResult
+from ...utils.validation import (
     State,
     normalize_strings,
     require_bool,
@@ -17,9 +20,6 @@ from ..._utils.validation import (
     require_timeout,
     unique_strings,
 )
-from ...context import current_context
-from ...errors import TaskFailed
-from ...results import CallResult
 from .common import (
     PULL_POLICIES,
     PullPolicy,

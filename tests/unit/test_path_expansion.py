@@ -93,7 +93,7 @@ def test_artifact_destinations_expand_home(tmp_path, home, monkeypatch):
     assert (home / "downloaded").read_text(encoding="utf-8") == "downloaded\n"
 
     # Git clone destinations.
-    monkeypatch.setattr("kitup._utils.executables.shutil.which", lambda name: "git" if name == "git" else None)
+    monkeypatch.setattr("kitup.utils.executables.shutil.which", lambda name: "git" if name == "git" else None)
     command_runner = FakeCommandRunner()
     context(tmp_path, command_runner=command_runner)
 
@@ -190,7 +190,7 @@ def test_pip_and_uv_paths_expand_home(tmp_path, home, monkeypatch):
 
     # uv dependency, project config, and explicit config paths.
     monkeypatch.setattr(
-        "kitup._utils.executables.shutil.which",
+        "kitup.utils.executables.shutil.which",
         lambda name: "/usr/bin/uv" if name == "uv" else None,
     )
     context(tmp_path)
@@ -220,7 +220,7 @@ def test_sysctl_file_expands_home(tmp_path, home):
 
 def test_podman_paths_expand_home(tmp_path, home, monkeypatch):
     monkeypatch.setattr(
-        "kitup._utils.executables.shutil.which",
+        "kitup.utils.executables.shutil.which",
         lambda name: "/usr/bin/podman" if name == "podman" else None,
     )
     command_runner = FakeCommandRunner()

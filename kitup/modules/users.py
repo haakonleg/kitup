@@ -8,8 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from .._utils.paths import expand_path
-from .._utils.validation import (
+from ..context import TaskContext, current_context
+from ..errors import TaskFailed
+from ..registry import module
+from ..results import CallResult
+from ..utils.paths import expand_path
+from ..utils.validation import (
     State,
     require_bool,
     require_identity,
@@ -18,10 +22,6 @@ from .._utils.validation import (
     require_state,
     require_text,
 )
-from ..context import TaskContext, current_context
-from ..errors import TaskFailed
-from ..registry import module
-from ..results import CallResult
 
 module("users", "Local users, groups, and group membership.")
 

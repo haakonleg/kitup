@@ -4,12 +4,12 @@ import stat
 
 import pytest
 
-from kitup._privileged.protocol import Response
-from kitup._utils import file_actions
-from kitup._utils.file_primitives import stat_path
 from kitup.errors import TaskFailed
 from kitup.modules import files
+from kitup.privileged.protocol import Response
 from kitup.registry import Bundle
+from kitup.utils import file_actions
+from kitup.utils.file_primitives import stat_path
 
 from .helpers import FakeSudo, call_data, make_context, plain_output, privileged_context
 

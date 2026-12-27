@@ -8,9 +8,9 @@ import sys
 from functools import cached_property
 from typing import Final
 
-from . import PACKAGE_NAME
 from .errors import PrivilegeError
 from .output.terminal import clear_lines, terminal_columns
+from .version import PACKAGE_NAME
 
 _SUDO_PROMPT: Final = "sudo password: "
 _SUDO_ERROR_PREFIX: Final = "sudo: "

@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable
 from typing import TextIO
 
-from .. import PACKAGE_NAME
+from ..version import PACKAGE_NAME
 from .animation import Animation
 from .timer import Stopwatch
 

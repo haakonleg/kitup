@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal
 
-from ._utils.mapping import AttrDict
 from .registry import Task
+from .utils.mapping import AttrDict
 
 
 class CallResult(AttrDict):

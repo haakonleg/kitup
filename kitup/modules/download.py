@@ -14,17 +14,17 @@ from typing import Any, BinaryIO, Final, Protocol
 from urllib.error import HTTPError
 from urllib.parse import SplitResult, unquote, urlsplit, urlunsplit
 
-from .._utils import file_actions
-from .._utils.file_actions import PathPolicy, require_path_kind
-from .._utils.file_primitives import TempFileError, digest_path, hasher_for, replace_path, stage_path
-from .._utils.http import open_url, read_response
-from .._utils.paths import expand_path
-from .._utils.timing import timed
-from .._utils.validation import has_control_characters, normalize_mode, require_bool, require_path, require_timeout
 from ..context import TaskContext, current_context
 from ..errors import TaskFailed
 from ..registry import module
 from ..results import CallResult
+from ..utils import file_actions
+from ..utils.file_actions import PathPolicy, require_path_kind
+from ..utils.file_primitives import TempFileError, digest_path, hasher_for, replace_path, stage_path
+from ..utils.http import open_url, read_response
+from ..utils.paths import expand_path
+from ..utils.timing import timed
+from ..utils.validation import has_control_characters, normalize_mode, require_bool, require_path, require_timeout
 
 module("download", "Remote file download over HTTP(S).")
 

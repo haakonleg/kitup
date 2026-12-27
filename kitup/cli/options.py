@@ -2,8 +2,8 @@
 
 from typing import Any, Final
 
-from .. import PACKAGE_NAME, __version__
 from ..args import Args, Command, Option, Parser
+from ..version import PACKAGE_NAME, __version__
 
 _NO_DEFAULT: Final = object()
 _VERSION: Final = f"{PACKAGE_NAME} {__version__}"

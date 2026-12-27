@@ -6,11 +6,11 @@ import subprocess
 import time
 from collections.abc import Mapping
 
-from ._utils.paths import expand_path
-from ._utils.validation import require_collection
 from .errors import TaskFailed
 from .output import Output
 from .privileges import PrivilegeManager
+from .utils.paths import expand_path
+from .utils.validation import require_collection
 
 
 class CommandRunner:

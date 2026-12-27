@@ -7,10 +7,10 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any, Final, TextIO
 
-from .. import PACKAGE_NAME, __version__
-from .._utils.text import strip_controls, truncate
 from ..registry import Bundle
 from ..results import Status, TaskResult
+from ..utils.text import strip_controls, truncate
+from ..version import PACKAGE_NAME, __version__
 from .animation import Animation
 from .live_line import LiveLine
 from .terminal import clear_input as clear_terminal_input

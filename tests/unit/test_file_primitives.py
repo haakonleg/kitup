@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from kitup._utils.file_primitives import (
+from kitup.utils.file_primitives import (
     TempFileError,
     apply_metadata,
     atomic_write_path,

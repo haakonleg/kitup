@@ -2,8 +2,12 @@
 
 from typing import Final, Literal
 
-from .._utils.text import parse_properties
-from .._utils.validation import (
+from ..context import TaskContext, current_context
+from ..errors import TaskFailed
+from ..registry import module
+from ..results import CallResult
+from ..utils.text import parse_properties
+from ..utils.validation import (
     require_bool,
     require_no_leading_dash,
     require_scope,
@@ -11,10 +15,6 @@ from .._utils.validation import (
     require_success,
     require_text,
 )
-from ..context import TaskContext, current_context
-from ..errors import TaskFailed
-from ..registry import module
-from ..results import CallResult
 
 module("systemd", "Systemd units.")
 

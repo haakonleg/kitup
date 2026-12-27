@@ -2,11 +2,14 @@
 
 from pathlib import Path
 
-from ..._utils import file_actions
-from ..._utils.file_actions import PathPolicy, require_path_kind
-from ..._utils.file_primitives import move_path, symlink_path
-from ..._utils.paths import expand_path
-from ..._utils.validation import (
+from ...context import TaskContext, current_context
+from ...errors import TaskFailed
+from ...results import CallResult
+from ...utils import file_actions
+from ...utils.file_actions import PathPolicy, require_path_kind
+from ...utils.file_primitives import move_path, symlink_path
+from ...utils.paths import expand_path
+from ...utils.validation import (
     State,
     normalize_mode,
     require_bool,
@@ -15,9 +18,6 @@ from ..._utils.validation import (
     require_state,
     require_text,
 )
-from ...context import TaskContext, current_context
-from ...errors import TaskFailed
-from ...results import CallResult
 
 
 def file(

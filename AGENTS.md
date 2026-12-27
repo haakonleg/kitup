@@ -24,9 +24,9 @@ kitup/             # CLI, project loading, resolution, and run orchestration
 ├── host_facts.py  # host fact collection
 ├── variables.py   # variable file loading and merging
 ├── presets.py     # reusable CLI option presets
-├── _proxy.py      # ambient ctx, vars, and facts proxies
-├── _privileged/   # privileged worker client, protocol, and server
-├── _utils/        # shared filesystem, text, HTTP, security, and validation helpers
+├── proxy.py      # ambient ctx, vars, and facts proxies
+├── privileged/   # privileged worker client, protocol, and server
+├── utils/        # shared filesystem, text, HTTP, security, and validation helpers
 └── output/        # terminal output, progress, and diff rendering
 tests/             # test suites and fixtures
 ├── helpers.py     # shared project builders
@@ -171,7 +171,7 @@ When changing packaging or the zipapp builder:
   check `ctx.dry_run` before every mutating `ctx.run()`. Use `ctx.probe(...)`
   for read-only queries and `ctx.run(...)` for mutations.
 - Probes whose stdout or stderr is matched against literal words or sentences
-  must run under `env=parsable_env(ctx)` from `kitup/_utils/locale.py`, or avoid
+  must run under `env=parsable_env(ctx)` from `kitup/utils/locale.py`, or avoid
   text parsing entirely (exit codes, machine-controlled formats). Output in
   machine-controlled formats (``--queryformat``, ``--format``, JSON, porcelain)
   is exempt.
@@ -193,7 +193,7 @@ When changing packaging or the zipapp builder:
 
 ## Guidelines
 
-- Route Python-implemented privileged operations through `kitup/_privileged/`
+- Route Python-implemented privileged operations through `kitup/privileged/`
   and keep `worker.py`, `protocol.py`, and shared helpers in sync. The worker
   must be standard-library-only, free of runtime package imports, and have no
   `__main__` guard because it is embedded into a `python -c` script.
@@ -201,10 +201,10 @@ When changing packaging or the zipapp builder:
   subclass (`VarsError`, `BundleError`, `ResolutionError`, `PrivilegeError`)
   elsewhere. Never swallow exceptions silently; chain with `raise ... from exc`.
 - Validate public API arguments at the top of the function using
-  `kitup/_utils/validation.py` (`require_path`, `require_text`, `require_state`,
+  `kitup/utils/validation.py` (`require_path`, `require_text`, `require_state`,
   `require_collection`, `normalize_strings`, and friends). Before adding generic
   validation, filesystem, or similar logic, check for an existing shared helper
-  and extend `kitup/_utils/` rather than duplicating it.
+  and extend `kitup/utils/` rather than duplicating it.
 - Use `pathlib.Path` internally. Accept `str | Path` at public boundaries and
   convert immediately.
 - Resolve relative source paths with `ctx.resolve_source`: a bare name or a

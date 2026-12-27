@@ -6,10 +6,10 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
 
-from ._utils.paths import expand_path
 from .args import Args, ParseError, Parser
 from .errors import PresetError
 from .project import resolve_preset
+from .utils.paths import expand_path
 
 _IGNORED_OPTIONS: Final = frozenset({"-h", "--help", "-V", "--version"})
 

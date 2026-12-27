@@ -3,12 +3,12 @@
 import textwrap
 from pathlib import Path
 
-from .._utils.paths import expand_path
 from ..args import Args
 from ..errors import ProjectError
 from ..output import Output
 from ..project import BUNDLES_DIR, PRESETS_DIR, VARS_DIR
 from ..registry import MAIN_FILE
+from ..utils.paths import expand_path
 
 
 def init_project(args: Args, output: Output) -> int:

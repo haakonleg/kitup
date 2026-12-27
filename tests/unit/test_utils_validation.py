@@ -1,7 +1,7 @@
 import pytest
 
-from kitup._utils import text, validation
 from kitup.errors import TaskFailed
+from kitup.utils import text, validation
 
 
 def test_require_no_leading_dash_rejects_option_like_values():

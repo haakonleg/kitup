@@ -3,8 +3,11 @@
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from ..._utils import file_actions
-from ..._utils.validation import (
+from ...context import current_context
+from ...errors import TaskFailed
+from ...results import CallResult
+from ...utils import file_actions
+from ...utils.validation import (
     normalize_mode,
     require_bool,
     require_choice,
@@ -14,9 +17,6 @@ from ..._utils.validation import (
     require_success,
     require_text,
 )
-from ...context import current_context
-from ...errors import TaskFailed
-from ...results import CallResult
 from .common import (
     RESTART_POLICIES,
     env_args,

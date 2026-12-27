@@ -7,11 +7,15 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Final, Literal
 
-from .._utils import file_actions
-from .._utils import ini as ini_ops
-from .._utils.paths import expand_path
-from .._utils.pep508 import dist_name_of, normalize_dist_name, parse_requirement
-from .._utils.validation import (
+from ..context import TaskContext, current_context
+from ..errors import TaskFailed
+from ..registry import module
+from ..results import CallResult, format_items
+from ..utils import file_actions
+from ..utils import ini as ini_ops
+from ..utils.paths import expand_path
+from ..utils.pep508 import dist_name_of, normalize_dist_name, parse_requirement
+from ..utils.validation import (
     State,
     normalize_extra_args,
     normalize_strings,
@@ -24,10 +28,6 @@ from .._utils.validation import (
     require_texts,
     unique_strings,
 )
-from ..context import TaskContext, current_context
-from ..errors import TaskFailed
-from ..registry import module
-from ..results import CallResult, format_items
 
 module("pip", "Python packages via pip and pip.conf options.")
 

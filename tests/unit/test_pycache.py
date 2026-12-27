@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from kitup import cli
-from kitup._utils import importer
+from kitup.utils import importer
 from kitup.variables import load_vars
 
 from ..helpers import make_project

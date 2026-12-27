@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Final
 
-from ._utils.mapping import AttrMapping, wrap_attr
+from .utils.mapping import AttrMapping, wrap_attr
 
 OS_RELEASE_PATH: Final = Path("/etc/os-release")
 MOUNTINFO_PATH: Final = Path("/proc/self/mountinfo")

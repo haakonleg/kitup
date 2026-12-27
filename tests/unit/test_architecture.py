@@ -13,10 +13,10 @@ from kitup import PACKAGE_NAME
 PACKAGE_DIR = Path(__file__).parents[2] / PACKAGE_NAME
 MODULES_DIR = PACKAGE_DIR / "modules"
 DOCS_DIR = Path(__file__).parents[2] / "docs" / "modules"
-FILE_PRIMITIVES = PACKAGE_DIR / "_utils" / "file_primitives.py"
-PROTOCOL = PACKAGE_DIR / "_privileged" / "protocol.py"
-WORKER = PACKAGE_DIR / "_privileged" / "worker.py"
-CLIENT = PACKAGE_DIR / "_privileged" / "client.py"
+FILE_PRIMITIVES = PACKAGE_DIR / "utils" / "file_primitives.py"
+PROTOCOL = PACKAGE_DIR / "privileged" / "protocol.py"
+WORKER = PACKAGE_DIR / "privileged" / "worker.py"
+CLIENT = PACKAGE_DIR / "privileged" / "client.py"
 
 EMBEDDED_SOURCES = (PROTOCOL, FILE_PRIMITIVES, WORKER)
 

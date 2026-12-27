@@ -2,16 +2,16 @@
 
 from collections.abc import Callable, Mapping, Sequence
 
-from ..._utils.validation import (
+from ...context import TaskContext, current_context
+from ...errors import TaskFailed
+from ...results import CallResult
+from ...utils.validation import (
     require_bool,
     require_non_negative_int,
     require_state,
     require_text,
     require_timeout,
 )
-from ...context import TaskContext, current_context
-from ...errors import TaskFailed
-from ...results import CallResult
 from .common import (
     CONFIG_HASH_LABEL,
     CONTAINER_STATES,

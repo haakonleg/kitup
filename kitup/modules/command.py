@@ -5,9 +5,13 @@ import pwd
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from .._utils.paths import expand_path
-from .._utils.timing import timed
-from .._utils.validation import (
+from ..context import TaskContext, current_context
+from ..errors import TaskFailed
+from ..registry import module
+from ..results import CallResult
+from ..utils.paths import expand_path
+from ..utils.timing import timed
+from ..utils.validation import (
     normalize_strings,
     require_bool,
     require_collection,
@@ -15,10 +19,6 @@ from .._utils.validation import (
     require_text,
     require_timeout,
 )
-from ..context import TaskContext, current_context
-from ..errors import TaskFailed
-from ..registry import module
-from ..results import CallResult
 
 module("command", "Guarded one-off commands.")
 

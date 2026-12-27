@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from kitup._privileged.protocol import Request, Response
+from kitup.privileged.protocol import Request, Response
 
 
 def test_request_round_trip_defaults_and_validation():

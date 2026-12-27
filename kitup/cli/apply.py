@@ -4,7 +4,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from .._utils.validation import split_tags
 from ..args import Args
 from ..commands import CommandRunner
 from ..context import TaskContext
@@ -18,6 +17,7 @@ from ..registry import Bundle
 from ..resolver import BundlePlan, filter_plan, resolve
 from ..runner import Runner
 from ..session import Session
+from ..utils.validation import split_tags
 from ..variables import Vars, filter_var_paths, load_bundle_vars, load_vars
 from .render import (
     print_environment,

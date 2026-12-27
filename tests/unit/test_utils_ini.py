@@ -2,8 +2,8 @@ import re
 
 import pytest
 
-from kitup._utils import ini
 from kitup.errors import TaskFailed
+from kitup.utils import ini
 
 
 def lines(text: str) -> list[str]:

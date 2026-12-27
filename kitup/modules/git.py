@@ -4,14 +4,14 @@ import re
 from pathlib import Path
 from typing import Any, Final
 
-from .._utils.executables import require_command
-from .._utils.locale import parsable_env
-from .._utils.paths import expand_path
-from .._utils.validation import require_bool, require_path, require_success, require_text
 from ..context import TaskContext, current_context
 from ..errors import TaskFailed
 from ..registry import module
 from ..results import CallResult
+from ..utils.executables import require_command
+from ..utils.locale import parsable_env
+from ..utils.paths import expand_path
+from ..utils.validation import require_bool, require_path, require_success, require_text
 
 module("git", "Repository clones and checkouts.")
 

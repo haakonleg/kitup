@@ -15,8 +15,6 @@ from pathlib import Path
 from types import ModuleType
 from typing import Final
 
-from ._utils.importer import load_package_module, project_bytecode_cache
-from ._utils.paths import expand_path
 from .errors import KitupError, PresetError, ProjectError
 from .registry import (
     MAIN_FILE,
@@ -28,6 +26,8 @@ from .registry import (
     parse_bundle_folder,
     registered_modules,
 )
+from .utils.importer import load_package_module, project_bytecode_cache
+from .utils.paths import expand_path
 
 BUNDLES_DIR: Final = "bundles"
 FILES_DIR: Final = "files"

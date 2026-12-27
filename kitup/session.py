@@ -18,13 +18,6 @@ from pathlib import Path
 from types import TracebackType
 from typing import Final, Self
 
-from ._utils.importer import (
-    TASK_PREFIX,
-    VAR_PREFIX,
-    Importer,
-    claim_active,
-    release_active,
-)
 from .errors import ProjectError
 from .project import (
     BUNDLES_DIR,
@@ -37,6 +30,13 @@ from .project import (
     resolve_project_root,
 )
 from .registry import Module
+from .utils.importer import (
+    TASK_PREFIX,
+    VAR_PREFIX,
+    Importer,
+    claim_active,
+    release_active,
+)
 
 # Root package names the loading machinery installs or imports beneath.
 _OWNED_ROOTS: Final = frozenset({BUNDLES_DIR, MODULES_DIR, VARS_DIR})

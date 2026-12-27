@@ -82,6 +82,7 @@ convention = "pep257"
 "kitup/cli/**" = ["T20"]
 "kitup/privileges.py" = ["T20"]
 "kitup/output/**" = ["T20"]
+"kitup/privileged/worker.py" = ["D"]
 "tools/zipapp/build.py" = ["T20"]
 
 [tool.mypy]

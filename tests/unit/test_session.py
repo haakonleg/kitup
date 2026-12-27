@@ -7,10 +7,10 @@ import threading
 
 import pytest
 
-from kitup._utils.importer import TASK_PREFIX, VAR_PREFIX, load_task_module, load_var_module
 from kitup.errors import ProjectError, VarsError
 from kitup.modules import discover_builtin_modules
 from kitup.registry import action_prefix, registered_modules
+from kitup.utils.importer import TASK_PREFIX, VAR_PREFIX, load_task_module, load_var_module
 from kitup.variables import load_vars
 
 from ..helpers import make_project, write

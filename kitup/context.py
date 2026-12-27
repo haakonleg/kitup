@@ -11,17 +11,17 @@ from pathlib import Path
 from types import FrameType
 from typing import Any, Final, Never, cast, overload
 
-from ._privileged.client import PrivilegedWorker
-from ._utils.paths import OverlayPath, expand_path, real_path
-from ._utils.validation import require_text
 from .commands import CommandRunner, raise_for_status
 from .errors import SkipTask, TaskFailed
 from .output import Output
+from .privileged.client import PrivilegedWorker
 from .privileges import PrivilegeManager
 from .project import FILES_DIR, Project
 from .registry import Bundle, SideEffect, Task, action_prefix
 from .results import CallResult, TaskResult
 from .runtime import BundleState, RunState
+from .utils.paths import OverlayPath, expand_path, real_path
+from .utils.validation import require_text
 from .variables import Vars
 
 _MISSING: Final = object()

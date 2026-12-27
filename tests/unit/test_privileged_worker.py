@@ -4,12 +4,12 @@ import threading
 
 import pytest
 
-from kitup._privileged import PrivilegedWorker
-from kitup._privileged import client as client_module
-from kitup._privileged.protocol import Request, Response
-from kitup._utils.file_primitives import stat_path
 from kitup.errors import TaskFailed
 from kitup.modules import files
+from kitup.privileged import PrivilegedWorker
+from kitup.privileged import client as client_module
+from kitup.privileged.protocol import Request, Response
+from kitup.utils.file_primitives import stat_path
 
 from .helpers import FakeSudo, PassthroughSudo, make_context
 

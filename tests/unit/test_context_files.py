@@ -4,11 +4,11 @@ from pathlib import Path, PurePath
 
 import pytest
 
-from kitup._utils.paths import OverlayPath, real_path
 from kitup.errors import TaskFailed
 from kitup.modules import files
 from kitup.project import Project
 from kitup.registry import Bundle
+from kitup.utils.paths import OverlayPath, real_path
 
 from .helpers import local_sudo_context, make_context
 
