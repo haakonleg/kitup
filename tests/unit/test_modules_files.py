@@ -585,6 +585,40 @@ def test_block_missing_end_marker_is_an_error(tmp_path):
         files.block(path, "managed", "content")
 
 
+def test_line_crlf_endings_match_and_remove_cleanly(tmp_path):
+    path = tmp_path / "lines"
+    path.write_bytes(b"one\r\ntwo\r\n")
+    context(tmp_path)
+
+    result = files.line(path, "two")
+    assert isinstance(result, LineResult)
+    assert result.changed is False
+    assert result.summary == f"ensure line in {path}"
+    assert path.read_bytes() == b"one\r\ntwo\r\n"
+
+    files.line(path, "two", state="absent")
+    assert path.read_bytes() == b"one\r\n"
+
+
+def test_block_crlf_endings_find_markers_and_remove_cleanly(tmp_path):
+    path = tmp_path / "block"
+    path.write_bytes(b"before\r\n# BEGIN managed\r\nold\r\n# END managed\r\n")
+    ctx = context(tmp_path)
+
+    files.block(path, "managed", "new\n")
+    text = path.read_bytes()
+    assert text.count(b"# BEGIN managed") == 1
+    assert b"old" not in text
+    assert b"new\n" in text
+
+    count = len(ctx.changes)
+    files.block(path, "managed", "new\n")
+    assert len(ctx.changes) == count
+
+    files.block(path, "managed", "", state="absent")
+    assert path.read_bytes() == b"before\r\n"
+
+
 def test_directory_creates_and_is_idempotent(tmp_path):
     path = tmp_path / "newdir"
     ctx = context(tmp_path)

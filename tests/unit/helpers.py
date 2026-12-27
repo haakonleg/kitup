@@ -27,6 +27,10 @@ from kitup.variables import Vars
 # conftest cleanup_trees fixture after each test.
 _imported_trees: list[str] = []
 
+# Task contexts created by make_context, closed by the conftest
+# cleanup_contexts fixture after each test.
+_open_contexts: list[TaskContext] = []
+
 
 def make_session(*, no_pycache: bool = True) -> Session:
     """Return a Session with pycache disabled by default for tests."""
@@ -83,6 +87,13 @@ def cleanup_imported_trees() -> None:
             if mod_name == name or mod_name.startswith(f"{name}."):
                 sys.modules.pop(mod_name, None)
     _imported_trees.clear()
+
+
+def close_open_contexts() -> None:
+    """Close every task context created by ``make_context``."""
+    for context in _open_contexts:
+        context.close()
+    _open_contexts.clear()
 
 
 def call_data(result: CallResult) -> dict[str, Any]:
@@ -166,8 +177,20 @@ def write_source(path: Path, content: str) -> None:
 
 @contextmanager
 def serve_http(handler: type[http.server.BaseHTTPRequestHandler]) -> Iterator[str]:
-    """Run a local HTTP server on a random port and yield its base URL."""
+    """Run a local HTTP server on a random port and yield its base URL.
+
+    Handler exceptions are relayed to the caller once the body exits cleanly,
+    and the server thread must terminate during cleanup.
+    """
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    errors: list[BaseException] = []
+
+    def handle_error(*_: object) -> None:
+        error = sys.exc_info()[1]
+        if error is not None:
+            errors.append(error)
+
+    server.handle_error = handle_error  # type: ignore[method-assign]
     thread = threading.Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
     thread.start()
     try:
@@ -176,6 +199,9 @@ def serve_http(handler: type[http.server.BaseHTTPRequestHandler]) -> Iterator[st
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+    assert not thread.is_alive(), "HTTP test server thread did not terminate"
+    if errors:
+        raise errors[0]
 
 
 class FakeSudo:
@@ -252,6 +278,7 @@ def make_context(
         output=output,
     )
     set_current_context(context)
+    _open_contexts.append(context)
     return context
 
 

@@ -272,6 +272,7 @@ methods such as `read_text()`:
 ```python
 from pathlib import Path
 
+from kitup import ctx, task
 from kitup.modules import files
 
 
@@ -287,7 +288,10 @@ def install_tree(source: Path, target: Path) -> None:
             files.copy(entry, destination)
 
 
-install_tree(ctx.files / "dotfiles", Path.home())
+@task
+def install_dotfiles() -> None:
+    """Install the dotfiles resource tree into the home directory."""
+    install_tree(ctx.files / "dotfiles", Path.home())
 ```
 
 Relative source paths passed to modules such as `files.copy()` and

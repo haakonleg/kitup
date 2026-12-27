@@ -3,7 +3,6 @@ import hashlib
 import http.server
 import stat
 import zlib
-from compression import zstd
 
 import pytest
 
@@ -11,6 +10,16 @@ from kitup.errors import TaskFailed
 from kitup.modules import download
 
 from .helpers import make_context, serve_http
+
+try:
+    from compression import zstd
+except ImportError:  # pragma: no cover - Python builds without zstd support
+    zstd = None  # type: ignore[assignment]
+
+_ACCEPT_ENCODING = "gzip, deflate, zstd" if zstd is not None else "gzip, deflate"
+_ENCODINGS = [("gzip", gzip.compress), ("deflate", zlib.compress)]
+if zstd is not None:
+    _ENCODINGS.append(("zstd", zstd.compress))
 
 
 class ServerState:
@@ -71,11 +80,7 @@ def http_server(monkeypatch):
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            compressed = {
-                "/gzip": ("gzip", gzip.compress),
-                "/deflate": ("deflate", zlib.compress),
-                "/zstd": ("zstd", zstd.compress),
-            }
+            compressed = {f"/{encoding}": (encoding, compress) for encoding, compress in _ENCODINGS}
             if self.path in compressed:
                 encoding, compress = compressed[self.path]
                 body = compress(state.payload)
@@ -112,7 +117,7 @@ def test_to_file_downloads_and_is_idempotent(tmp_path, http_server):
     assert len(ctx.changes) == 1
     assert isinstance(result, download.ToFileResult)
     assert result.action == "download.to_file"
-    assert sent_header(state, "Accept-Encoding") == "gzip, deflate, zstd"
+    assert sent_header(state, "Accept-Encoding") == _ACCEPT_ENCODING
     assert result.url == f"{base}/file.txt"
     assert result.dest == str(target)
     assert result.checksum_dest == f"sha256:{hashlib.sha256(state.payload).hexdigest()}"
@@ -139,8 +144,9 @@ def test_to_file_decodes_content_encoding(tmp_path, http_server):
     checksum = f"sha256:{hashlib.sha256(state.payload).hexdigest()}"
 
     # Checksums are verified against the decoded content for every encoding.
-    for path in ("/gzip", "/deflate", "/zstd"):
-        target = tmp_path / f"{path.removeprefix('/')}.txt"
+    for encoding, _ in _ENCODINGS:
+        path = f"/{encoding}"
+        target = tmp_path / f"{encoding}.txt"
 
         make_context(tmp_path)
         result = download.to_file(f"{base}{path}", target, checksum=checksum)
@@ -359,7 +365,7 @@ def test_to_bytes_returns_content_and_verifies_checksum(tmp_path, http_server):
 
     assert content == state.payload
     assert state.requests == 1
-    assert sent_header(state, "Accept-Encoding") == "gzip, deflate, zstd"
+    assert sent_header(state, "Accept-Encoding") == _ACCEPT_ENCODING
     assert ctx.changes == []
     assert ctx.calls == []
 
@@ -402,10 +408,7 @@ class _StubResponse:
         return chunk
 
 
-@pytest.mark.parametrize(
-    ("encoding", "compress"),
-    [("gzip", gzip.compress), ("deflate", zlib.compress), ("zstd", zstd.compress)],
-)
+@pytest.mark.parametrize(("encoding", "compress"), _ENCODINGS)
 def test_decoded_response_read_bounds_each_chunk(encoding, compress):
     payload = b"abc123" * 100_000
     body = compress(payload)
@@ -424,6 +427,7 @@ def test_decoded_response_read_bounds_each_chunk(encoding, compress):
     assert b"".join(chunks) == payload
 
 
+@pytest.mark.skipif(zstd is None, reason="serving a zstd response requires compression.zstd")
 def test_zstd_encoding_without_zstd_support_raises_clearly(tmp_path, http_server, monkeypatch):
     _, base = http_server
     monkeypatch.setattr(download, "zstd", None)

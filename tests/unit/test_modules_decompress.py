@@ -8,7 +8,6 @@ import struct
 import tarfile
 import zipfile
 from collections.abc import Callable
-from compression import zstd
 
 import pytest
 
@@ -18,7 +17,14 @@ from kitup.registry import Bundle
 
 from .helpers import make_context
 
-TAR_COMPRESSIONS = ("", "gz", "bz2", "xz", "zst")
+try:
+    from compression import zstd
+except ImportError:  # pragma: no cover - Python builds without zstd support
+    zstd = None  # type: ignore[assignment]
+
+TAR_COMPRESSIONS: list[str] = ["", "gz", "bz2", "xz"]
+if zstd is not None:
+    TAR_COMPRESSIONS.append("zst")
 
 
 def _tar_entry(
@@ -722,8 +728,9 @@ COMPRESSIONS: list[tuple[str, Callable[[bytes], bytes]]] = [
     (".gz", gzip.compress),
     (".bz2", bz2.compress),
     (".xz", lzma.compress),
-    (".zst", zstd.compress),
 ]
+if zstd is not None:
+    COMPRESSIONS.append((".zst", zstd.compress))
 
 
 def test_file_decompresses_and_is_idempotent(tmp_path):

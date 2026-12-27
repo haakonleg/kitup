@@ -20,7 +20,7 @@ Ensure a local user account exists or is absent.
   changes the recorded home directory without moving files.
 - `shell` — login shell. Must be an absolute path.
 - `create` — create the user when it does not exist. With `create=False`, a
-  missing user is left uncreated; existing users are still modified. Ignored
+  missing user raises an error; existing users are still modified. Ignored
   for `state="absent"`.
 - `create_home` — create the home directory when creating a user. Ignored for
   existing users.
@@ -98,7 +98,7 @@ users.membership("deploy", "docker", state="absent")
 ## Behavior
 
 - A missing user or group is created, unless `user(..., create=False)` is used,
-  which does not create a missing user.
+  which fails for a missing user.
 - A user cannot be removed from their primary group; change the primary group
   with `user(..., group=...)` instead.
 - Password hashes are never shown in output.
@@ -109,7 +109,5 @@ users.membership("deploy", "docker", state="absent")
 
 - Requires the standard `shadow-utils` account tools.
 - `create_home` only applies when creating a user.
-- `create=False` only prevents creation; it still applies the requested
-  attributes to an existing user.
 - Passwords must be pre-hashed. Generate one with `openssl passwd -6` or
   `mkpasswd -m sha-512`.

@@ -186,7 +186,8 @@ podman.registry(
 
 Log in to a container registry. The password is passed with
 `--password-stdin`, not in argv. Logging in again for the same user requires
-`force=True`.
+`force=True`; only the username is compared, so a changed password or
+`tls_verify` setting goes unnoticed without it.
 
 ### Parameters
 
@@ -204,7 +205,9 @@ Log in to a container registry. The password is passed with
 - `username` — account name.
 
 ```python
-podman.login("registry.example.com", username="kitup", password="s3cret")
+import os
+
+podman.login("registry.example.com", username="kitup", password=os.environ["REGISTRY_PASSWORD"])
 ```
 
 ## `logout(registry, *, authfile=None, sudo=False)`

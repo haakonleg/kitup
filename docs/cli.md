@@ -107,6 +107,8 @@ in the plan but runs nothing.
 - `-d`, `--diff` — show unified diffs for file changes.
 - `-s`, `--sudo` — validate sudo credentials before starting.
 
+Dry-run still runs read-only probes and may contact the network.
+
 ### Output
 
 - `-v`, `--verbose` — show project, source paths, vars, and task details.
