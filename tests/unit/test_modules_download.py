@@ -358,3 +358,14 @@ def test_to_bytes_enforces_max_bytes(tmp_path, http_server):
     with pytest.raises(TaskFailed, match="max_bytes"):
         make_context(tmp_path)
         download.to_bytes(f"{base}/file.txt", max_bytes=4)
+
+
+def test_zstd_encoding_without_zstd_support_raises_clearly(tmp_path, http_server, monkeypatch):
+    _, base = http_server
+    monkeypatch.setattr(download, "zstd", None)
+    make_context(tmp_path)
+
+    with pytest.raises(TaskFailed, match="zstd content encoding is not available"):
+        download.to_file(f"{base}/zstd", tmp_path / "file.txt")
+
+    assert not (tmp_path / "file.txt").exists()

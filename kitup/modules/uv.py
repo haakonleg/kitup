@@ -22,7 +22,13 @@ from ..utils import file_actions
 from ..utils import toml as toml_ops
 from ..utils.executables import require_command
 from ..utils.paths import expand_path
-from ..utils.pep508 import Requirement, normalize_dist_name, normalize_specifier, parse_requirement
+from ..utils.pep508 import (
+    NonRegistryRequirement,
+    Requirement,
+    normalize_dist_name,
+    normalize_specifier,
+    parse_requirement,
+)
 from ..utils.validation import (
     State,
     normalize_extra_args,
@@ -445,13 +451,20 @@ def _sync_project(
     """Run ``uv sync`` and verify that both plain ``--check`` probes pass afterwards."""
     ctx.run(*sync_base, *upgrade_args, *extra)
     sync_check = ctx.probe(*check_args)
-    lock_check = ctx.probe(*lock_args)
-    if sync_check.returncode != 0 or lock_check.returncode != 0:
+    if sync_check.returncode != 0:
         raise TaskFailed(
             f"project is not synchronized after uv sync: {project_path}",
             command=check_args,
             stdout=sync_check.stdout,
             stderr=sync_check.stderr,
+        )
+    lock_check = ctx.probe(*lock_args)
+    if lock_check.returncode != 0:
+        raise TaskFailed(
+            f"project lockfile is not up to date after uv sync: {project_path}",
+            command=lock_args,
+            stdout=lock_check.stdout,
+            stderr=lock_check.stderr,
         )
 
 
@@ -542,10 +555,13 @@ def _call_data(
 
 
 def _try_parse_requirement(item: str) -> Requirement | None:
-    """Parse a pyproject entry, returning ``None`` for non-registry entries (URLs, paths)."""
+    """Parse a pyproject entry, returning ``None`` for non-registry entries (URLs, paths).
+
+    Malformed registry entries raise instead of being silently preserved.
+    """
     try:
         return parse_requirement(item, tool=False)
-    except TaskFailed:
+    except NonRegistryRequirement:
         return None
 
 

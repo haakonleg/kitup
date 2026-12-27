@@ -132,6 +132,10 @@ def test_dconf_refuses_root(tmp_path):
         dconf.write("/org/example/a", 1)
     with pytest.raises(TaskFailed, match="must run as the target user"):
         dconf.load("/org/example/", "[/]\na=1\n")
+    with pytest.raises(TaskFailed, match="must run as the target user"):
+        dconf.read("/org/example/a")
+    with pytest.raises(TaskFailed, match="must run as the target user"):
+        dconf.dump("/org/example/")
 
 
 def test_dry_run_does_not_write(tmp_path):

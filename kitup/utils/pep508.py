@@ -13,6 +13,11 @@ from typing import Final
 
 from ..errors import TaskFailed
 
+
+class NonRegistryRequirement(TaskFailed):
+    """A requirement string is a URL, path, or other non-registry entry."""
+
+
 _DIST_NAME_RE: Final = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
 _NORMALIZE_TABLE: Final = str.maketrans({"_": "-", ".": "-"})
 _REQUIREMENT_RE: Final = re.compile(
@@ -91,6 +96,8 @@ def parse_requirement(requirement: str, *, tool: bool = False) -> Requirement:
 
     The PEP 508 form is ``name[extras]specifier ; marker``. With ``tool=True``,
     uv's ``name@<specifier>`` / ``name@latest`` tool syntax is accepted too.
+    URLs and paths raise :class:`NonRegistryRequirement`, a ``TaskFailed``
+    subclass, so callers can distinguish them from malformed registry entries.
     """
     if not isinstance(requirement, str):
         raise TaskFailed("requirement must be a string")
@@ -98,7 +105,7 @@ def parse_requirement(requirement: str, *, tool: bool = False) -> Requirement:
     if not text:
         raise TaskFailed("requirement must not be empty")
     if "://" in text or "/" in text or "\\" in text or text.startswith("~") or " @ " in text:
-        raise TaskFailed(f"registry requirements only, not URLs or paths: {requirement!r}")
+        raise NonRegistryRequirement(f"registry requirements only, not URLs or paths: {requirement!r}")
     match = _REQUIREMENT_RE.fullmatch(text)
     if match is None:
         raise TaskFailed(f"invalid requirement: {requirement!r}")

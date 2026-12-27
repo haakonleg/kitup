@@ -738,3 +738,23 @@ def test_config_validates_arguments_before_touching_the_file(tmp_path):
         pip.config("timeout", path=deep)
 
     assert not (tmp_path / "deep").exists()
+
+
+def test_created_venv_with_no_pending_packages_reports_the_creation(tmp_path):
+    created = tmp_path / "created-venv"
+
+    def create_venv(argv):
+        make_venv(created)
+        return completed(argv, 0)
+
+    command = FakeCommandRunner()
+    # the venv is created, then the install report shows nothing pending
+    # (for example when only pip itself, already present, is requested)
+    command.responses = [create_venv, report([])]
+    make_context(tmp_path, command=command)
+
+    result = pip.packages(["pip"], venv=created)
+
+    assert result.changed is True
+    assert result.summary == f"create venv {created}"
+    assert call_data(result) == {"added": [], "packages": ["pip"], "venv": str(created)}

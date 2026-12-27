@@ -44,7 +44,7 @@ Set or remove one option in a pip configuration file: global (`/etc/pip.conf`), 
 - `value` — required for `state="present"`: a string (stripped, written as-is), a boolean (`true`/`false`), an integer, or a list or tuple of strings as a multi-line value with one item per line. Negative boolean options such as `no-cache-dir` are enabled with a falsy value, e.g. `False`.
 - `section` — INI section, default `"global"`. Per-command sections such as `[install]` override `[global]`.
 - `state` — `"present"` sets the option; `"absent"` removes it and takes no `value`.
-- `scope` — default file to edit: `"global"`, `"user"` (default), or `"site"` (needs `venv` and an existing venv). User scope cannot run as root or with `sudo=True`.
+- `scope` — default file to edit: `"global"`, `"user"` (default), or `"site"` (needs `venv` and an existing venv). User scope cannot run as root or with `sudo=True`; with an explicit `path` these restrictions do not apply, since the scope no longer selects the target file.
 - `venv` — venv whose `pip.conf` is edited with `scope="site"`.
 - `path` — edit an explicit file instead of a scope default; a missing file is created (`0644`, parent directories `0755`).
 - `sudo` — request privilege for reading and writing the file; defaults to `True` for `scope="global"` without an explicit `path`, and `False` otherwise.

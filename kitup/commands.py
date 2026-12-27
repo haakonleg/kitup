@@ -120,7 +120,7 @@ def raise_for_status(result: subprocess.CompletedProcess[str]) -> None:
     """Raise ``TaskFailed`` when a completed command failed."""
     if result.returncode == 0:
         return
-    command = result.args if isinstance(result.args, list) else [result.args]
+    command = list(result.args) if isinstance(result.args, (list, tuple)) else [result.args]
     raise TaskFailed(
         f"command failed with exit code {result.returncode}",
         command=command,

@@ -405,7 +405,9 @@ filters and tests (`join`, `map`, `default`, `tojson`, `defined`, `in`,
 - `combine(*mappings, recursive=False, list_merge="replace")` — merge
   mappings; `list_merge` accepts `replace`, `keep`, `append`, `prepend`,
   `append_rp`, or `prepend_rp`.
-- `flatten(levels=None, skip_nulls=True)`
+- `flatten(levels=None, skip_nulls=True)` — flatten nested lists;
+  `skip_nulls=True` drops `None` entries (literal strings such as `"None"`
+  are kept).
 - `dict2items(key_name="key", value_name="value")` /
   `items2dict(key_name="key", value_name="value")`
 - `union`, `intersect`, `difference` — set operations that preserve order.
@@ -446,8 +448,10 @@ Both require an explicit value.
 
 ### URL filter
 
-- `urlsplit(value, query=None)` — return a mapping of URL components, or one
-  component such as `scheme`, `hostname`, `port`, `path`, or `query`.
+- `urlsplit(value, query=None)` — return a mapping of all URL components
+  (`scheme`, `netloc`, `path`, `query`, `fragment`, `username`, `password`,
+  `hostname`, `port`), or one component such as `scheme`, `hostname`, `port`,
+  `path`, or `query`.
 
 ```jinja
 {{ "https://example.com:8443/app?q=1" | urlsplit("hostname") }}

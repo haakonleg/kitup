@@ -63,7 +63,7 @@ Enable or disable network time synchronization.
 host.ntp(True)
 ```
 
-Fails when network time synchronization is unavailable.
+Fails when a change is needed but network time synchronization is unavailable (`CanNTP=no`); an already-converged state is left alone.
 
 ### Result fields
 

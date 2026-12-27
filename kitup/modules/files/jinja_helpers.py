@@ -18,8 +18,16 @@ from ...errors import TaskFailed
 
 _LIST_MERGE_STRATEGIES: Final = frozenset({"replace", "keep", "append", "prepend", "append_rp", "prepend_rp"})
 _DEFAULT_DATETIME_FORMAT: Final = "%Y-%m-%d %H:%M:%S"
-_URL_COMPONENTS: Final = frozenset(
-    {"scheme", "netloc", "path", "query", "fragment", "username", "password", "hostname", "port"}
+_URL_COMPONENTS: Final = (
+    "scheme",
+    "netloc",
+    "path",
+    "query",
+    "fragment",
+    "username",
+    "password",
+    "hostname",
+    "port",
 )
 _IPADDR_TYPE_QUERIES: Final = frozenset({"ipv4", "ipv6", "ipaddr"})
 _IPADDR_NETWORK_QUERIES: Final = frozenset({"address", "network", "broadcast", "prefix", "netmask"})
@@ -182,7 +190,7 @@ def _flatten(value: Iterable[Any], levels: int | None = None, *, skip_nulls: boo
         levels = int(levels)
     result: list[Any] = []
     for element in value:
-        if skip_nulls and element in (None, "None", "null"):
+        if skip_nulls and element is None:
             continue
         if not isinstance(element, (list, tuple)):
             result.append(element)
@@ -292,7 +300,7 @@ def _urlsplit(value: Any, query: str | None = None) -> Any:
         if query not in _URL_COMPONENTS:
             raise ValueError(f"unsupported URL component: {query}")
         return getattr(parsed, query)
-    return dict(parsed._asdict())
+    return {name: getattr(parsed, name) for name in _URL_COMPONENTS}
 
 
 def _to_yaml(value: Any, *, default_flow_style: bool | None = False, **kwargs: Any) -> str:

@@ -143,6 +143,16 @@ def test_present_reconciles_existing_specifiers(tmp_path):
     assert 'dependencies = ["charset-normalizer"]' in (normalized / "pyproject.toml").read_text()
 
 
+def test_malformed_registry_entries_are_rejected(tmp_path):
+    # a malformed registry entry is not silently preserved as a non-registry entry
+    project = tmp_path / "proj"
+    write_pyproject(project, '["requests=>2"]')
+    make_context(tmp_path, command=FakeCommandRunner())
+
+    with pytest.raises(TaskFailed, match="invalid version specifier"):
+        uv.dependencies(["flask"], project=project)
+
+
 def test_present_preserves_non_registry_entries_and_reconciles_duplicates(tmp_path):
     # non-registry entries are preserved verbatim and never matched
     project = tmp_path / "proj"
@@ -453,12 +463,30 @@ def test_sync_still_out_of_sync_after_sync_fails(tmp_path):
     project = tmp_path / "proj"
     write_pyproject(project)
     command = FakeCommandRunner()
-    # the sync succeeds, then the lock post-check fails
-    command.responses = [response(0), response(0), response(1)]
+    # the sync succeeds, then the sync post-check fails
+    command.responses = [response(0), response(1, "", "out of sync")]
     make_context(tmp_path, command=command)
 
-    with pytest.raises(TaskFailed, match="not synchronized after uv sync"):
+    with pytest.raises(TaskFailed, match="not synchronized after uv sync") as exc:
         uv.dependencies(["requests"], project=project)
+
+    assert exc.value.command == [UV, "sync", "--project", str(project), "--check"]
+    assert exc.value.stderr == "out of sync"
+
+
+def test_lock_out_of_date_after_sync_reports_the_lock_probe(tmp_path):
+    project = tmp_path / "proj"
+    write_pyproject(project)
+    command = FakeCommandRunner()
+    # the sync and the sync post-check succeed, then the lock post-check fails
+    command.responses = [response(0), response(0), response(1, "", "lock out of date")]
+    make_context(tmp_path, command=command)
+
+    with pytest.raises(TaskFailed, match="lockfile is not up to date after uv sync") as exc:
+        uv.dependencies(["requests"], project=project)
+
+    assert exc.value.command == [UV, "lock", "--project", str(project), "--check"]
+    assert exc.value.stderr == "lock out of date"
 
 
 def test_latest_probe_is_upgrade_aware_so_an_available_upgrade_is_detected(tmp_path):

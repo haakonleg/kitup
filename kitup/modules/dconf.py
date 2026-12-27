@@ -73,6 +73,7 @@ def read(paths: str | Iterable[str]) -> Any:
     include defaults from the system databases.
     """
     ctx = current_context()
+    gvariant.require_user_session(ctx, "dconf")
     if isinstance(paths, str):
         _require_key(paths)
         return _parse_read(ctx, paths)
@@ -91,6 +92,7 @@ def read(paths: str | Iterable[str]) -> Any:
 def dump(directory: str = "/") -> str:
     """Return the keyfile text for a dconf subtree."""
     ctx = current_context()
+    gvariant.require_user_session(ctx, "dconf")
     _require_dir(directory)
     return _dconf(ctx, "dump", directory)
 

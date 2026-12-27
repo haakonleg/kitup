@@ -134,6 +134,14 @@ def test_invalid_arguments_are_rejected(tmp_path):
         host.hostname("work station")
     with pytest.raises(TaskFailed, match="must not contain '\\?'"):
         host.hostname("workstation?")
+    with pytest.raises(TaskFailed, match="valid lower-case DNS name"):
+        host.hostname("Workstation")
+    with pytest.raises(TaskFailed, match="valid lower-case DNS name"):
+        host.hostname("work_station")
+    with pytest.raises(TaskFailed, match="valid lower-case DNS name"):
+        host.hostname("work-station-")
+    with pytest.raises(TaskFailed, match="valid lower-case DNS name"):
+        host.hostname("work..station")
     with pytest.raises(TaskFailed, match="pretty hostname must not contain control characters"):
         host.hostname(pretty="Work\nstation")
     with pytest.raises(TaskFailed, match="time zone must not contain whitespace"):

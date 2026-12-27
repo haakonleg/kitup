@@ -58,6 +58,8 @@ def packages(
     """
     ctx = current_context()
     require_state(state, "package")
+    require_bool(group, "group")
+    require_bool(weak_deps, "weak_deps")
     require_bool(refresh, "refresh")
     require_bool(allowerasing, "allowerasing")
     wanted = unique_strings(normalize_strings(names))
@@ -104,6 +106,7 @@ def swap(old: str, new: str, *, allowerasing: bool = False) -> CallResult:
     ctx = current_context()
     require_text(old, "package to remove")
     require_text(new, "package to install")
+    require_bool(allowerasing, "allowerasing")
     require_no_leading_dash(old, "package to remove")
     require_no_leading_dash(new, "package to install")
     if _rpm_installed(ctx, new):
@@ -546,10 +549,11 @@ def _parse_installed_groups(output: str) -> set[str]:
         stripped = line.strip()
         if not stripped or stripped.startswith(("ID ", "Groups:")):
             continue
-        match = re.match(r"^(\S+)\s+(.*?)\s+(yes|no)$", stripped)
+        match = re.match(r"^(\S+)\s+.*\s+(?:yes|no)$", stripped)
         if match:
+            # Only the ID column identifies a group; the description is not
+            # an installable identity.
             groups.add(match.group(1))
-            groups.add(match.group(2).strip())
         else:
             groups.add(stripped)
     return groups

@@ -245,29 +245,20 @@ def move(
         summary = f"{move_summary}; update metadata for {target}" if metadata else move_summary
         return CallResult(changed=True, summary=summary, dest=str(target), src=str(source))
 
-    if ctx.dry_run:
-        if metadata_requested:
-            file_actions.resolve_metadata(owner, group)
-            return ctx.changed(result(metadata=True))
-        return ctx.changed(result(metadata=False))
-
-    file_actions.require_parent(ctx, target, sudo=sudo)
-    _move(ctx, source, target, sudo=sudo)
+    if not ctx.dry_run:
+        file_actions.require_parent(ctx, target, sudo=sudo)
+        _move(ctx, source, target, sudo=sudo)
     if not metadata_requested:
         return ctx.changed(result(metadata=False))
-    moved_info = file_actions.stat(ctx, target, sudo=sudo)
-    if moved_info is None:
+    # A rename preserves the source's metadata, so in dry-run the source stat
+    # predicts the post-move state the real path compares after moving.
+    info = source_info if ctx.dry_run else file_actions.stat(ctx, target, sudo=sudo)
+    if info is None:
         raise TaskFailed(f"move destination is missing after moving: {target}")
-    resolved_mode = moved_info.mode if mode is None else mode
-    if file_actions.metadata_differs(moved_info, resolved_mode, owner, group):
-        file_actions.apply_metadata_ctx(
-            ctx,
-            target,
-            resolved_mode,
-            owner,
-            group,
-            sudo=sudo,
-        )
+    resolved_mode = info.mode if mode is None else mode
+    if file_actions.metadata_differs(info, resolved_mode, owner, group):
+        if not ctx.dry_run:
+            file_actions.apply_metadata_ctx(ctx, target, resolved_mode, owner, group, sudo=sudo)
         return ctx.changed(result(metadata=True))
     return ctx.changed(result(metadata=False))
 

@@ -940,6 +940,27 @@ def test_move_dry_run_reports_without_moving(tmp_path):
     assert len(ctx.changes) == 1
 
 
+def test_move_dry_run_compares_metadata_against_the_source(tmp_path):
+    source = tmp_path / "source.conf"
+    source.write_text("value\n")
+    source.chmod(0o600)
+    dest = tmp_path / "dest.conf"
+
+    # metadata already matching the source reports only the move
+    context(tmp_path, dry_run=True)
+    result = files.move(source, dest, mode=0o600)
+
+    assert result.summary == f"move {source} -> {dest}"
+    assert source.exists()
+    assert not dest.exists()
+
+    # differing metadata reports the metadata update as well
+    context(tmp_path, dry_run=True)
+    result = files.move(source, dest, mode=0o640)
+
+    assert result.summary == f"move {source} -> {dest}; update metadata for {dest}"
+
+
 def test_move_missing_source_without_destination_fails(tmp_path):
     context(tmp_path)
 
@@ -1271,6 +1292,8 @@ def test_ini_and_toml_validation_errors(tmp_path):
         files.ini(path, section="[s]", option="a", value="1")
     with pytest.raises(TaskFailed, match="ini option must not contain"):
         files.ini(path, section="s", option="a=b", value="1")
+    with pytest.raises(TaskFailed, match="ini option must not contain"):
+        files.ini(path, section="s", option="a:b", value="1")
     with pytest.raises(TaskFailed, match="ini value must not contain"):
         files.ini(path, section="s", option="a", value="1\n2")
     with pytest.raises(TaskFailed, match="requires an option"):

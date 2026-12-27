@@ -3,7 +3,7 @@ import subprocess
 import pytest
 
 from kitup import commands as command_module
-from kitup.commands import CommandRunner
+from kitup.commands import CommandRunner, raise_for_status
 from kitup.errors import TaskFailed
 from kitup.privileges import PrivilegeManager
 
@@ -282,3 +282,12 @@ def test_drain_returns_empty_on_os_error():
     process = OsErrorProcess()
     result = command_module._drain(process, timeout=1.0)
     assert result == ("", "")
+
+
+def test_raise_for_status_flattens_tuple_args():
+    result = subprocess.CompletedProcess(("tool", "--flag"), 3, "out", "err")
+
+    with pytest.raises(TaskFailed) as exc:
+        raise_for_status(result)
+
+    assert exc.value.command == ["tool", "--flag"]

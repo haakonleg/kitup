@@ -70,6 +70,9 @@ def test_jinja_data_filters(tmp_path):
     assert render(tmp_path, "{{ [1, [2, [3]]] | flatten | join(',') }}") == "1,2,3"
     assert render(tmp_path, "{{ [1, [2, [3]]] | flatten(levels=1) | join(',') }}") == "1,2,[3]"
     assert render(tmp_path, "{{ [1, [2, [3]]] | flatten(levels='1') | join(',') }}") == "1,2,[3]"
+    # skip_nulls drops None but keeps literal "None"/"null" strings
+    flattened = render(tmp_path, "{{ ['a', none, 'None', 'null', [none, 'b']] | flatten | to_json }}")
+    assert flattened == '["a", "None", "null", "b"]'
     assert render(tmp_path, "{{ {'a': 1} | dict2items | to_json }}") == '[{"key": "a", "value": 1}]'
     assert render(tmp_path, "{{ [{'key': 'a', 'value': 1}] | items2dict | to_json }}") == '{"a": 1}'
     assert render(tmp_path, "{{ [1, 2] | union([2, 3]) | sort | join(',') }}") == "1,2,3"
@@ -100,6 +103,12 @@ def test_jinja_urlsplit_filter(tmp_path):
     assert render(tmp_path, f"{{{{ ('{url}' | urlsplit).scheme }}}}") == "http"
     assert render(tmp_path, f"{{{{ ('{url}' | urlsplit)['path'] }}}}") == "/path"
     assert render(tmp_path, "{{ 'http://example.com/a;b?q=1' | urlsplit('path') }}") == "/a;b"
+    # the full mapping exposes every selectable component
+    mapping = render(tmp_path, f"{{{{ '{url}' | urlsplit | to_json(sort_keys=True) }}}}")
+    assert mapping == (
+        '{"fragment": "frag", "hostname": "example.com", "netloc": "user:pass@example.com:8080", '
+        '"password": "pass", "path": "/path", "port": 8080, "query": "q=1", "scheme": "http", "username": "user"}'
+    )
 
 
 def test_jinja_serialization_filters(tmp_path):

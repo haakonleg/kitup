@@ -1002,3 +1002,31 @@ def test_reposdir_missing_key_raises(tmp_path):
 
     with pytest.raises(TaskFailed, match="did not report reposdir"):
         dnf.repository("https://example.test/tool.repo")
+
+
+def test_package_booleans_are_validated(tmp_path):
+    make_context(tmp_path)
+
+    with pytest.raises(TaskFailed, match="group must be a boolean"):
+        dnf.packages(["git"], group=1)
+    with pytest.raises(TaskFailed, match="weak_deps must be a boolean"):
+        dnf.packages(["git"], weak_deps="yes")
+    with pytest.raises(TaskFailed, match="allowerasing must be a boolean"):
+        dnf.swap("old", "new", allowerasing=1)
+
+
+def test_group_description_is_not_an_installed_identity(tmp_path):
+    # a group named like another group's description is not yet installed
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "ID Name Installed\nmultimedia Multimedia yes\n"),
+        response(0),
+        response(0, "ID Name Installed\nmultimedia Multimedia yes\nMultimedia Audio yes\n"),
+    ]
+    make_context(tmp_path, command=command)
+
+    result = dnf.packages(["@Multimedia"])
+
+    assert result.changed is True
+    assert argvs(command)[1] == ["dnf5", "install", "-y", "--setopt=install_weak_deps=False", "@Multimedia"]
+    assert call_data(result)["added"] == ["Multimedia"]

@@ -66,7 +66,7 @@ Set or remove one option in a uv configuration file: system (`/etc/uv/uv.toml`),
 - `option` — a (possibly dotted) TOML key such as `index-url`, written as `option = value`. Dotted options edit the matching sub-table when it exists (`pip.no-cache` → `[tool.uv.pip]`). Existing entries are matched by parsed value, so spacing and quote style don't cause rewrites. Array-of-tables (`[[tool.uv.index]]`) are rejected.
 - `value` — required for `state="present"`: a string, a boolean (`true`/`false`), an integer, a float, or a list or tuple of strings as an array (`[]` when empty).
 - `state` — `"present"` sets the option; `"absent"` removes it and takes no `value`.
-- `scope` — default file to edit: `"system"`, `"user"` (default), or `"project"` (needs `project=`). User scope cannot run as root or with `sudo=True`.
+- `scope` — default file to edit: `"system"`, `"user"` (default), or `"project"` (needs `project=`). User scope cannot run as root or with `sudo=True`; with an explicit `path` both restrictions are lifted.
 - `project` — project directory whose `pyproject.toml` `[tool.uv]` table is edited with `scope="project"`.
 - `path` — edit an explicit file instead of a scope default: a `pyproject.toml` path automatically uses its `[tool.uv]` table, a `uv.toml` path its top-level keys. A missing file is created (`0644`, parent directories `0755`).
 - `sudo` — request privilege for reading and writing the file; defaults to `True` for `scope="system"` without an explicit `path`, and `False` otherwise. With an explicit `path`, `sudo=True` is allowed.

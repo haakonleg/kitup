@@ -6,7 +6,6 @@ import posixpath
 import re
 import zlib
 from collections.abc import Mapping
-from compression import zstd
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -29,11 +28,21 @@ from ..utils.validation import has_control_characters, normalize_mode, require_b
 module("download", "Remote file download over HTTP(S).")
 
 
+try:
+    from compression import zstd
+except ImportError:  # pragma: no cover - Python builds without zstd support
+    zstd = None  # type: ignore[assignment]
+
+
 _DEFAULT_MAX_BYTES: Final = 10 * 1024 * 1024
-_ACCEPT_ENCODING: Final = "gzip, deflate, zstd"
+_ACCEPT_ENCODING: Final = "gzip, deflate, zstd" if zstd is not None else "gzip, deflate"
 _HEADER_NAME: Final = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 _HEX_DIGEST: Final = re.compile(r"^[0-9a-f]+$")
-_DECOMPRESSION_ERRORS: Final = (EOFError, zlib.error, zstd.ZstdError)
+_DECOMPRESSION_ERRORS: Final = (
+    EOFError,
+    zlib.error,
+    *((zstd.ZstdError,) if zstd is not None else ()),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +142,8 @@ def _decoder_for(response: Any) -> _Decoder | None:
     if encoding == "deflate":
         return _ZlibDecoder(zlib.MAX_WBITS)
     if encoding == "zstd":
+        if zstd is None:
+            raise TaskFailed("zstd content encoding is not available on this Python build")
         return _ZstdDecoder()
     raise TaskFailed(f"unsupported content encoding: {encoding}")
 

@@ -301,8 +301,8 @@ def require_ini_option(option: str) -> str:
         raise TaskFailed("ini option must be a string")
     require_text(option, "ini option")
     require_encodable(option, "ini option")
-    if any(char in option for char in "=[]") or has_control_characters(option, allow="\t"):
-        raise TaskFailed("ini option must not contain '=', brackets, or control characters")
+    if any(char in option for char in "=:[]") or has_control_characters(option, allow="\t"):
+        raise TaskFailed("ini option must not contain '=', ':', brackets, or control characters")
     stripped = option.strip()
     if stripped.startswith(("#", ";")):
         raise TaskFailed("ini option must not start with a comment character")

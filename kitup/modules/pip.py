@@ -205,6 +205,16 @@ def _ensure_present(
         wanted if venv_state == "would-create" else _install_report(ctx, pip, wanted, extra, upgrade=upgrade, sudo=sudo)
     )
     if not pending:
+        if venv_state == "created":
+            # The venv was created above even though no package installs are
+            # pending (for example when only ``pip`` itself is requested).
+            return _packages_result(
+                changed=True,
+                summary=f"create venv {venv}",
+                wanted=wanted,
+                venv=venv,
+                added=[],
+            )
         desired = "up to date" if upgrade else "present"
         return _packages_result(
             changed=False,

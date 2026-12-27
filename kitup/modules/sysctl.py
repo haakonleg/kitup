@@ -20,7 +20,7 @@ _KEY_PATTERN: Final = r"[A-Za-z0-9_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*"
 
 def key(
     name: str,
-    value: str | float | bool | None = None,  # noqa: FBT001 - positional value matches the module API
+    value: str | int | float | bool | None = None,  # noqa: FBT001, PYI041 - positional value; int listed per the public docs
     *,
     state: State = "present",
     file: str | Path | None = None,
@@ -96,7 +96,7 @@ def _resolve_file(file: str | Path | None) -> Path | None:
     return target
 
 
-def _format_value(value: str | float) -> str:
+def _format_value(value: str | int | float | bool) -> str:  # noqa: FBT001, PYI041 - mirrors the public key() value types
     if isinstance(value, bool):
         return "1" if value else "0"
     if isinstance(value, (int, float)):

@@ -14,7 +14,7 @@ Ensure a local user account exists or is absent.
 
 - `name` — login name.
 - `state` — `"present"` or `"absent"`.
-- `uid` — numeric UID, applied only when creating a user.
+- `uid` — numeric UID, applied only when creating a user; requesting a different UID for an existing user raises an error.
 - `group` — primary group, as a name or numeric GID.
 - `home` — home directory. Must be an absolute path. On an existing user this
   changes the recorded home directory without moving files.
@@ -61,7 +61,7 @@ Ensure a local group exists or is absent.
 
 - `name` — group name.
 - `state` — `"present"` or `"absent"`.
-- `gid` — numeric GID, applied only when creating a group.
+- `gid` — numeric GID, applied only when creating a group; requesting a different GID for an existing group raises an error.
 
 ### Result fields
 

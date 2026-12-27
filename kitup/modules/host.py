@@ -1,5 +1,6 @@
 """System-level host settings through systemd tools."""
 
+import re
 from collections.abc import Mapping
 from typing import Final, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -42,6 +43,9 @@ _LOCALE_KEYS: Final = frozenset(
 )
 
 type _HostnameKind = Literal["static", "pretty"]
+
+
+_DNS_LABEL_RE: Final = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
 def hostname(name: str | None = None, *, pretty: str | None = None) -> CallResult:
@@ -252,6 +256,11 @@ def _require_hostname(value: str) -> str:
     _require_token(value, "static hostname")
     if "?" in value:
         raise TaskFailed("static hostname must not contain '?'")
+    # One trailing dot (the DNS root) is allowed; labels must be lower-case
+    # DNS labels of at most 63 characters, 253 in total.
+    candidate = value.removesuffix(".")
+    if len(candidate) > 253 or not all(_DNS_LABEL_RE.fullmatch(label) for label in candidate.split(".")):
+        raise TaskFailed(f"static hostname must be a valid lower-case DNS name: {value!r}")
     return value
 
 
