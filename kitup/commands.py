@@ -1,16 +1,20 @@
 """Low-level command execution."""
 
+import contextlib
 import os
 import signal
 import subprocess
 import time
 from collections.abc import Mapping
+from typing import Final
 
 from .errors import TaskFailed
 from .output import Output
 from .privileges import PrivilegeManager
 from .utils.paths import expand_path
 from .utils.validation import require_collection
+
+_DRAIN_TIMEOUT: Final = 5.0
 
 
 class CommandRunner:
@@ -79,13 +83,16 @@ class CommandRunner:
         try:
             stdout, stderr = process.communicate(input=stdin, timeout=timeout)
         except subprocess.TimeoutExpired as exc:
-            _kill_process_group(process)
-            tail_out, tail_err = _drain(process)
+            kill_error = _kill_process_group(process)
+            tail_out, tail_err = _drain(process, timeout=_DRAIN_TIMEOUT)
             stdout = tail_out or _text(exc.stdout)
             stderr = tail_err or _text(exc.stderr)
             self._report(command, started, process.returncode or -1, stdout, stderr)
+            message = f"command timed out after {timeout:g}s: {' '.join(command)}"
+            if kill_error is not None:
+                message += f" (cleanup: kill failed: {kill_error})"
             raise TaskFailed(
-                f"command timed out after {timeout:g}s: {' '.join(command)}",
+                message,
                 command=command,
                 stdout=stdout,
                 stderr=stderr,
@@ -122,21 +129,44 @@ def raise_for_status(result: subprocess.CompletedProcess[str]) -> None:
     )
 
 
-def _kill_process_group(process: subprocess.Popen[str]) -> None:
-    """Kill the command and any children in its process group."""
+def _kill_process_group(process: subprocess.Popen[str]) -> OSError | None:
+    """Kill the command and any children in its process group.
+
+    Returns ``None`` on success or when the process is already gone.
+    Returns the ``OSError`` when the kill fails for any other reason.
+    """
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
-        return
+        pass
+    except OSError as exc:
+        return exc
+    return None
 
 
-def _drain(process: subprocess.Popen[str]) -> tuple[str, str]:
-    """Collect remaining output after a timeout, without hanging forever."""
+def _drain(process: subprocess.Popen[str], *, timeout: float) -> tuple[str, str]:
+    """Collect remaining output after a kill, bounded by ``timeout``.
+
+    A descendant that inherited the pipes and survived the kill would
+    otherwise block ``communicate()`` indefinitely. On drain timeout the
+    pipes are closed and empty strings are returned.
+    """
     try:
-        stdout, stderr = process.communicate()
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _close_pipes(process)
+        return "", ""
     except OSError, ValueError:
         return "", ""
     return stdout or "", stderr or ""
+
+
+def _close_pipes(process: subprocess.Popen[str]) -> None:
+    """Close the process's stdin/stdout/stderr pipes."""
+    for pipe in (process.stdin, process.stdout, process.stderr):
+        if pipe is not None:
+            with contextlib.suppress(OSError):
+                pipe.close()
 
 
 def _text(value: str | bytes | None) -> str:

@@ -25,8 +25,12 @@ class TimeoutProcess:
     pid = 12345
     returncode = None
 
+    def __init__(self) -> None:
+        self._comm_count = 0
+
     def communicate(self, input=None, timeout=None):
-        if timeout is not None:
+        self._comm_count += 1
+        if self._comm_count == 1:
             raise subprocess.TimeoutExpired(
                 ["tool"],
                 timeout,
@@ -35,6 +39,39 @@ class TimeoutProcess:
             )
         self.returncode = -9
         return "tail out", "tail err"
+
+
+class HangingDrainProcess:
+    """Simulates a process whose descendant retains the pipes after a kill."""
+
+    pid = 12345
+    returncode = None
+    stdin = None
+    stdout = None
+    stderr = None
+
+    def __init__(self) -> None:
+        self._comm_count = 0
+
+    def communicate(self, input=None, timeout=None):
+        self._comm_count += 1
+        if self._comm_count == 1:
+            raise subprocess.TimeoutExpired(
+                ["tool"],
+                timeout,
+                output="partial out",
+                stderr="partial err",
+            )
+        # Drain call: descendant holds pipes open, so this blocks forever.
+        raise subprocess.TimeoutExpired(["tool"], timeout)
+
+
+class FakePipe:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
 
 
 def patch_popen(monkeypatch, process):
@@ -173,3 +210,75 @@ def test_timeout_kills_the_process_group(monkeypatch):
     assert killed == [process]
     assert exc.value.stdout == "tail out"
     assert exc.value.stderr == "tail err"
+
+
+def test_timeout_surfaces_kill_failure_in_message(monkeypatch):
+    process = TimeoutProcess()
+    patch_popen(monkeypatch, process)
+    monkeypatch.setattr(
+        command_module,
+        "_kill_process_group",
+        lambda target: PermissionError(1, "Operation not permitted"),
+    )
+    runner = CommandRunner(PrivilegeManager())
+
+    with pytest.raises(TaskFailed, match="timed out") as exc:
+        runner.run("tool", timeout=0.1)
+
+    assert "cleanup: kill failed" in exc.value.message
+    assert "Operation not permitted" in exc.value.message
+
+
+def test_kill_process_group_returns_none_when_process_already_gone(monkeypatch):
+    def raise_process_lookup(pid, sig):
+        raise ProcessLookupError
+
+    monkeypatch.setattr(command_module.os, "killpg", raise_process_lookup)
+    process = FakeProcess()
+    result = command_module._kill_process_group(process)
+    assert result is None
+
+
+def test_kill_process_group_returns_error_on_permission_denied(monkeypatch):
+    def raise_permission_error(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(command_module.os, "killpg", raise_permission_error)
+    process = FakeProcess()
+    result = command_module._kill_process_group(process)
+    assert isinstance(result, PermissionError)
+
+
+def test_drain_times_out_and_closes_pipes(monkeypatch):
+    process = HangingDrainProcess()
+    process.stdin = FakePipe()
+    process.stdout = FakePipe()
+    process.stderr = FakePipe()
+    patch_popen(monkeypatch, process)
+    monkeypatch.setattr(
+        command_module,
+        "_kill_process_group",
+        lambda target: None,
+    )
+    runner = CommandRunner(PrivilegeManager())
+
+    with pytest.raises(TaskFailed, match="timed out") as exc:
+        runner.run("tool", timeout=0.1)
+
+    # Drain timed out, pipes were closed, partial output from the first
+    # communicate() call is used.
+    assert process.stdin.closed
+    assert process.stdout.closed
+    assert process.stderr.closed
+    assert exc.value.stdout == "partial out"
+    assert exc.value.stderr == "partial err"
+
+
+def test_drain_returns_empty_on_os_error():
+    class OsErrorProcess(FakeProcess):
+        def communicate(self, input=None, timeout=None):
+            raise OSError("pipe broken")
+
+    process = OsErrorProcess()
+    result = command_module._drain(process, timeout=1.0)
+    assert result == ("", "")
