@@ -3,6 +3,7 @@
 import os
 import pwd
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..context import TaskContext, current_context
@@ -23,6 +24,20 @@ from ..utils.validation import (
 module("command", "Guarded one-off commands.")
 
 
+@dataclass(slots=True, kw_only=True)
+class RunResult(CallResult):
+    """Result of ``command.run`` and ``command.shell``."""
+
+    cmd: list[str] = field(default_factory=list)
+    failed: bool = False
+    returncode: int | None = None
+    stdout: str = ""
+    stderr: str = ""
+    start: str | None = None
+    end: str | None = None
+    duration: float = 0.0
+
+
 def run(
     *cmd: str,
     creates: str | Path | None = None,
@@ -34,7 +49,7 @@ def run(
     timeout: float = 600,
     check: bool | None = None,
     ignore_errors: bool = False,
-) -> CallResult:
+) -> RunResult:
     """Run a command unless a guard says it is already satisfied.
 
     Arguments are passed as separate positional values, so a lone string is
@@ -73,7 +88,7 @@ def shell(
     timeout: float = 600,
     check: bool | None = None,
     ignore_errors: bool = False,
-) -> CallResult:
+) -> RunResult:
     """Run a command string through a shell.
 
     Uses the shell from ``SHELL`` or the current user's passwd entry when
@@ -119,7 +134,7 @@ def _run(
     timeout: float,
     check: bool | None,
     ignore_errors: bool,
-) -> CallResult:
+) -> RunResult:
     require_collection(cmd, "cmd")
     require_bool(changed, "changed")
     require_bool(sudo, "sudo")
@@ -146,15 +161,15 @@ def _run(
         if cwd_path is not None and not marker.is_absolute():
             marker = cwd_path / marker
         if os.path.lexists(marker):
-            return CallResult(changed=False, summary=f"skip {' '.join(cmd)}", cmd=cmd, failed=False)
+            return RunResult(changed=False, summary=f"skip {' '.join(cmd)}", cmd=cmd)
 
     if unless_argv is not None:
         probe = ctx.probe(*unless_argv, cwd=cwd_path, env=env, sudo=sudo, timeout=timeout)
         if probe.returncode == 0:
-            return CallResult(changed=False, summary=f"skip {' '.join(cmd)}", cmd=cmd, failed=False)
+            return RunResult(changed=False, summary=f"skip {' '.join(cmd)}", cmd=cmd)
 
     if ctx.dry_run:
-        return CallResult(changed=changed, summary=f"would run: {' '.join(cmd)}", cmd=cmd, failed=False)
+        return RunResult(changed=changed, summary=f"would run: {' '.join(cmd)}", cmd=cmd)
 
     if ignore_errors:
         check = False
@@ -170,7 +185,7 @@ def _run(
             timeout=timeout,
             check=check,
         )
-    return CallResult(
+    return RunResult(
         changed=changed,
         summary=" ".join(cmd),
         cmd=cmd,
@@ -178,7 +193,9 @@ def _run(
         returncode=process.returncode,
         stdout=process.stdout,
         stderr=process.stderr,
-        **timing.as_dict(),
+        start=timing.start_iso,
+        end=timing.end_iso,
+        duration=timing.duration,
     )
 
 

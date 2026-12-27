@@ -166,13 +166,15 @@ def test_main_defines_inline_tasks_after_discovered_modules(tmp_path):
         bundles={
             "base": {
                 "main.py": (
-                    "from kitup import bundle, task\n"
-                    "\n"
-                    "bundle('Base')\n"
-                    "\n"
-                    "@task\n"
-                    "def inline(ctx):\n"
-                    "    ctx.changed(summary='inline')\n"
+                    """from kitup import bundle, task
+from kitup.results import CallResult
+
+bundle('Base')
+
+@task
+def inline(ctx):
+    ctx.changed(CallResult(changed=True, summary='inline'))
+"""
                 ),
                 "tasks.py": task_source("discovered"),
             }
@@ -191,7 +193,15 @@ def test_main_defines_tasks_without_calling_bundle(tmp_path):
         tmp_path,
         bundles={
             "base": {
-                "main.py": ("from kitup import task\n\n@task\ndef inline(ctx):\n    ctx.changed(summary='inline')\n"),
+                "main.py": (
+                    """from kitup import task
+from kitup.results import CallResult
+
+@task
+def inline(ctx):
+    ctx.changed(CallResult(changed=True, summary='inline'))
+"""
+                ),
             }
         },
     )

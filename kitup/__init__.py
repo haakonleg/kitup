@@ -18,7 +18,7 @@ from .registry import (
     side_effect,
     task,
 )
-from .results import CallResult
+from .results import CallResult, UntypedCallResult
 from .session import Session
 from .version import PACKAGE_NAME, __version__
 
@@ -30,6 +30,7 @@ __all__: Final = [
     "Module",
     "Session",
     "TaskContext",
+    "UntypedCallResult",
     "__version__",
     "bundle",
     "bundle_of",

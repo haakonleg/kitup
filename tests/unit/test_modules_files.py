@@ -6,6 +6,11 @@ import pytest
 
 from kitup.errors import TaskFailed
 from kitup.modules import files
+from kitup.modules.files.block import BlockResult
+from kitup.modules.files.files import CopyResult, DirectoryResult, FileResult, MoveResult, SymlinkResult
+from kitup.modules.files.ini import IniResult
+from kitup.modules.files.line import LineResult
+from kitup.modules.files.toml import TomlResult
 from kitup.privileged.protocol import Response
 from kitup.registry import Bundle
 from kitup.utils import file_actions
@@ -45,11 +50,14 @@ def test_file_creates_file_and_is_idempotent(tmp_path):
     assert path.read_text() == "value = 1\n"
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.changes[0], FileResult)
     assert ctx.changes[0].action == "files.file"
+    assert ctx.changes[0].path == str(path)
 
     files.file(path, content="value = 1\n", mode=0o600)
     assert len(ctx.changes) == 1
     assert len(ctx.calls) == 2
+    assert isinstance(ctx.calls[1], FileResult)
     assert ctx.calls[1].changed is False
 
 
@@ -98,10 +106,13 @@ def test_file_dry_run_reports_without_writing(tmp_path):
     path = tmp_path / "example.conf"
     ctx = context(tmp_path, dry_run=True)
 
-    files.file(path, content="value = 1\n")
+    result = files.file(path, content="value = 1\n")
 
     assert not path.exists()
     assert len(ctx.changes) == 1
+    assert isinstance(result, FileResult)
+    assert result.action == "files.file"
+    assert result.changed is True
 
 
 def test_dry_run_validates_metadata_identities(tmp_path):
@@ -212,6 +223,7 @@ def test_file_without_content_preserves_existing_content_and_mode(tmp_path):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert ctx.changes == []
     assert len(ctx.calls) == 1
+    assert isinstance(ctx.calls[0], FileResult)
     assert ctx.calls[0].changed is False
     assert ctx.calls[0].summary == f"ensure file {path}"
 
@@ -369,7 +381,9 @@ def test_file_absent_removes_file(tmp_path):
     assert not broken.is_symlink()
     assert target.read_text() == "keep\n"
     assert len(ctx.changes) == 3
+    assert isinstance(result, FileResult)
     assert result.action == "files.file"
+    assert result.path == str(path)
 
 
 def test_file_invalid_state_is_an_error(tmp_path):
@@ -439,6 +453,7 @@ def test_line_add_replace_and_remove(tmp_path):
     count = len(ctx.changes)
     files.line(path, "TWO", match=r"^TWO$")
     assert len(ctx.changes) == count
+    assert isinstance(ctx.calls[-1], LineResult)
     assert ctx.calls[-1].summary == f"ensure line in {path}"
 
 
@@ -448,6 +463,9 @@ def test_line_absent_on_a_missing_file_is_a_noop_and_creates_nothing(tmp_path):
 
     result = files.line(missing, "x", state="absent")
 
+    assert isinstance(result, LineResult)
+    assert result.action == "files.line"
+    assert result.path == str(missing)
     assert result.changed is False
     assert not missing.exists()
     assert ctx.changes == []
@@ -545,12 +563,16 @@ def test_block_add_update_and_remove(tmp_path):
     assert "two\n" in path.read_text()
 
     files.block(path, "managed", "two\n")
+    assert isinstance(ctx.calls[-1], BlockResult)
+    assert ctx.calls[-1].action == "files.block"
+    assert ctx.calls[-1].path == str(path)
     assert ctx.calls[-1].summary == f"ensure managed block in {path}"
 
     files.block(path, "managed", "", state="absent")
     assert "managed" not in path.read_text()
 
     files.block(path, "managed", "", state="absent")
+    assert isinstance(ctx.calls[-1], BlockResult)
     assert ctx.calls[-1].summary == f"ensure managed block is absent from {path}"
 
 
@@ -571,9 +593,13 @@ def test_directory_creates_and_is_idempotent(tmp_path):
     assert path.is_dir()
     assert stat.S_IMODE(path.stat().st_mode) == 0o700
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.changes[0], DirectoryResult)
+    assert ctx.changes[0].action == "files.directory"
+    assert ctx.changes[0].path == str(path)
 
     files.directory(path, mode=0o700)
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.calls[-1], DirectoryResult)
     assert ctx.calls[-1].summary == f"ensure directory {path}"
 
 
@@ -610,10 +636,12 @@ def test_directory_parents_creates_missing_ancestors(tmp_path):
     for directory in (tmp_path / "one", tmp_path / "one" / "two", path):
         assert stat.S_IMODE(directory.stat().st_mode) == 0o700
     assert len(ctx.changes) == 1
+    assert isinstance(result, DirectoryResult)
     assert result.summary == f"mkdir -p {path}"
 
     files.directory(path, mode=0o700, parents=True)
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.calls[-1], DirectoryResult)
     assert ctx.calls[-1].summary == f"ensure directory {path}"
 
 
@@ -646,6 +674,7 @@ def test_directory_parents_dry_run_creates_nothing(tmp_path):
     result = files.directory(path, parents=True)
 
     assert not (tmp_path / "one").exists()
+    assert isinstance(result, DirectoryResult)
     assert result.changed
     assert result.summary == f"mkdir -p {path}"
 
@@ -679,6 +708,7 @@ def test_directory_absent_removes_empty_directory(tmp_path):
 
     assert not path.exists()
     assert len(ctx.changes) == 1
+    assert isinstance(result, DirectoryResult)
     assert result.action == "files.directory"
 
 
@@ -719,15 +749,21 @@ def test_symlink_replaces_wrong_target_file_and_is_idempotent(tmp_path):
     file_link.write_text("old\n")
     ctx = context(tmp_path)
 
-    files.symlink("new", wrong)
+    result = files.symlink("new", wrong)
     files.symlink("new", file_link)
     assert wrong.readlink().as_posix() == "new"
     assert file_link.is_symlink()
     assert file_link.readlink().as_posix() == "new"
+    assert isinstance(result, SymlinkResult)
+    assert result.action == "files.symlink"
+    assert result.path == str(wrong)
+    assert result.target == "new"
 
     count = len(ctx.changes)
-    files.symlink("new", wrong)
+    unchanged = files.symlink("new", wrong)
     assert len(ctx.changes) == count
+    assert isinstance(unchanged, SymlinkResult)
+    assert unchanged.changed is False
 
 
 def test_symlink_refuses_directory(tmp_path):
@@ -750,11 +786,14 @@ def test_copy_preserves_mode_and_is_idempotent(tmp_path):
 
     assert dest.read_text() == source.read_text()
     assert stat.S_IMODE(dest.stat().st_mode) == 0o755
+    assert isinstance(ctx.calls[-1], CopyResult)
+    assert ctx.calls[-1].action == "files.copy"
     assert call_data(ctx.calls[-1]) == {"path": str(dest), "src": str(source)}
 
     count = len(ctx.changes)
     files.copy(source, dest)
     assert len(ctx.changes) == count
+    assert isinstance(ctx.calls[-1], CopyResult)
     assert ctx.calls[-1].summary == f"ensure {dest} from {source}"
 
 
@@ -769,11 +808,13 @@ def test_copy_reconciles_metadata_when_content_is_equal(tmp_path):
 
     result = files.copy(source, dest)
 
+    assert isinstance(result, CopyResult)
     assert result.changed is True
     assert result.summary == f"copy {source} -> {dest}"
     assert stat.S_IMODE(dest.stat().st_mode) == 0o644
 
     result = files.copy(source, dest)
+    assert isinstance(result, CopyResult)
     assert result.changed is False
     assert result.summary == f"ensure {dest} from {source}"
 
@@ -870,12 +911,14 @@ def test_move_moves_file_and_is_idempotent(tmp_path):
     assert dest.read_text() == "value\n"
     assert stat.S_IMODE(dest.stat().st_mode) == 0o600
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.changes[0], MoveResult)
     assert ctx.changes[0].action == "files.move"
     assert call_data(ctx.changes[0]) == {"dest": str(dest), "src": str(source)}
 
     files.move(source, dest)
 
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.calls[-1], MoveResult)
     assert ctx.calls[-1].summary == f"ensure {dest} is moved from {source}"
 
 
@@ -919,6 +962,7 @@ def test_move_reconciles_metadata_when_source_is_gone(tmp_path):
 
     assert stat.S_IMODE(dest.stat().st_mode) == 0o640
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.changes[0], MoveResult)
     assert ctx.changes[0].action == "files.move"
     assert call_data(ctx.changes[0]) == {"dest": str(dest), "src": str(source)}
 
@@ -933,11 +977,13 @@ def test_move_dry_run_reports_without_moving(tmp_path):
     dest = tmp_path / "dest.conf"
     ctx = context(tmp_path, dry_run=True)
 
-    files.move(source, dest)
+    result = files.move(source, dest)
 
     assert source.read_text() == "value\n"
     assert not dest.exists()
     assert len(ctx.changes) == 1
+    assert isinstance(result, MoveResult)
+    assert result.action == "files.move"
 
 
 def test_move_dry_run_compares_metadata_against_the_source(tmp_path):
@@ -1016,9 +1062,15 @@ def test_ini_edit_scenarios_and_result_fields(tmp_path):
     result = files.ini(path, section="drinks", option="fav", value="lemonade")
 
     assert path.read_text() == "[drinks]\nfav = lemonade\n"
+    assert isinstance(result, IniResult)
     assert result.action == "files.ini"
     assert result.changed is True
     assert result.summary == f"set fav in [drinks] of {path}"
+    assert result.path == str(path)
+    assert result.section == "drinks"
+    assert result.option == "fav"
+    assert result.value == "lemonade"
+    assert result.ini_action == "replaced"
     assert call_data(result) == {
         "path": str(path),
         "section": "drinks",
@@ -1028,8 +1080,10 @@ def test_ini_edit_scenarios_and_result_fields(tmp_path):
     }
 
     result = files.ini(path, section="drinks", option="fav", value="lemonade")
+    assert isinstance(result, IniResult)
     assert result.changed is False
     assert result.summary == f"ensure fav is lemonade in [drinks] of {path}"
+    assert result.ini_action == "unchanged"
     assert call_data(result)["ini_action"] == "unchanged"
     assert len(ctx.changes) == 1
 
@@ -1583,9 +1637,15 @@ def test_toml_edit_scenarios_and_result_fields(tmp_path):
     result = files.toml(path, table="server", key="host", value="example.com")
 
     assert path.read_text() == '[server]\nhost = "example.com"\nport = 8080\n'
+    assert isinstance(result, TomlResult)
     assert result.action == "files.toml"
     assert result.changed is True
     assert result.summary == f"set host in [server] of {path}"
+    assert result.path == str(path)
+    assert result.table == "server"
+    assert result.key == "host"
+    assert result.value == "example.com"
+    assert result.toml_action == "replaced"
     assert call_data(result) == {
         "path": str(path),
         "table": "server",
@@ -1595,8 +1655,10 @@ def test_toml_edit_scenarios_and_result_fields(tmp_path):
     }
 
     result = files.toml(path, table="server", key="host", value="example.com")
+    assert isinstance(result, TomlResult)
     assert result.changed is False
     assert result.summary == f'ensure host is "example.com" in [server] of {path}'
+    assert result.toml_action == "unchanged"
     assert call_data(result)["toml_action"] == "unchanged"
     assert len(ctx.changes) == 1
 
@@ -1767,3 +1829,47 @@ def test_toml_rejects_line_breaks_and_null_bytes_in_arguments(tmp_path):
 
     assert path.read_text() == "[s]\na = 1\n"
     assert ctx.changes == []
+
+
+def test_files_results_are_typed_across_branches(tmp_path):
+    path = tmp_path / "example.conf"
+    source = tmp_path / "source"
+    source.write_text("data\n")
+    context(tmp_path)
+
+    written = files.file(path, content="value = 1\n")
+    unchanged = files.file(path, content="value = 1\n")
+    copied = files.copy(source, tmp_path / "copy")
+    copy_unchanged = files.copy(source, tmp_path / "copy")
+    moved = files.move(tmp_path / "copy", tmp_path / "moved")
+    move_unchanged = files.move(tmp_path / "copy", tmp_path / "moved")
+    created = files.directory(tmp_path / "dir")
+    dir_unchanged = files.directory(tmp_path / "dir")
+    linked = files.symlink("moved", tmp_path / "link")
+    link_unchanged = files.symlink("moved", tmp_path / "link")
+
+    context(tmp_path, dry_run=True)
+    dry_run = files.file(tmp_path / "dry.conf", content="x\n")
+
+    for result, result_type, action in (
+        (written, FileResult, "files.file"),
+        (unchanged, FileResult, "files.file"),
+        (copied, CopyResult, "files.copy"),
+        (copy_unchanged, CopyResult, "files.copy"),
+        (moved, MoveResult, "files.move"),
+        (move_unchanged, MoveResult, "files.move"),
+        (created, DirectoryResult, "files.directory"),
+        (dir_unchanged, DirectoryResult, "files.directory"),
+        (linked, SymlinkResult, "files.symlink"),
+        (link_unchanged, SymlinkResult, "files.symlink"),
+        (dry_run, FileResult, "files.file"),
+    ):
+        assert isinstance(result, result_type)
+        assert result.action == action
+    assert written.changed is True
+    assert unchanged.changed is False
+    assert copy_unchanged.changed is False
+    assert move_unchanged.changed is False
+    assert dir_unchanged.changed is False
+    assert link_unchanged.changed is False
+    assert dry_run.changed is True

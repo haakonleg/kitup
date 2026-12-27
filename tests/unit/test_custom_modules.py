@@ -9,6 +9,7 @@ import pytest
 from kitup.context import current_context
 from kitup.errors import BundleError, ProjectError
 from kitup.registry import Bundle, Module, action_prefix, module, registered_modules
+from kitup.results import CallResult
 
 from ..helpers import write
 from .helpers import import_tree, make_context, make_session
@@ -16,13 +17,14 @@ from .helpers import import_tree, make_context, make_session
 SINGLE_FILE = """
 from kitup import module
 from kitup.context import current_context
+from kitup.results import CallResult
 
 module("mytool")
 
 
 def install():
     ctx = current_context()
-    return ctx.changed(summary="install mytool")
+    return ctx.changed(CallResult(changed=True, summary="install mytool"))
 """
 
 PACKAGE_INIT = """
@@ -33,11 +35,12 @@ module("webserver")
 
 PACKAGE_MODULE = """
 from kitup.context import current_context
+from kitup.results import CallResult
 
 
 def install():
     ctx = current_context()
-    return ctx.changed(summary="install webserver")
+    return ctx.changed(CallResult(changed=True, summary="install webserver"))
 """
 
 PACKAGE_WITH_HELPER = """
@@ -58,6 +61,7 @@ MYTOOL = """
 from kitup import module
 from kitup.context import current_context
 from kitup.modules import files
+from kitup.results import CallResult
 
 module("mytool")
 
@@ -65,7 +69,7 @@ module("mytool")
 def install():
     ctx = current_context()
     files.file(ctx.root / "out.txt", content="hello\\n")
-    return ctx.changed(summary="install mytool")
+    return ctx.changed(CallResult(changed=True, summary="install mytool"))
 """
 
 TASKS = """
@@ -85,7 +89,7 @@ def task_context(tmp_path: Path):
     @bundle.task
     def run():
         ctx = current_context()
-        return ctx.changed(summary="run")
+        return ctx.changed(CallResult(changed=True, summary="run"))
 
     context = make_context(tmp_path)
     context.begin_task(bundle.tasks[0])
@@ -134,7 +138,7 @@ def test_module_registration_prefixes_and_action_inference(tmp_path):
 
 def test_changed_action_fallbacks_explicit_values_and_sentinels(tmp_path):
     context = task_context(tmp_path)
-    assert context.changed(summary="run").action == "task.run"
+    assert context.changed(CallResult(changed=True, summary="run")).action == "task.run"
 
     name, _ = import_tree(
         tmp_path,
@@ -254,11 +258,16 @@ def test_external_package_modules_support_relative_imports(tmp_path):
     write(external / "webserver" / "__init__.py", PACKAGE_INIT)
     write(
         external / "webserver" / "nginx.py",
-        "from ._helper import VALUE\n\n"
-        "from kitup.context import current_context\n\n\n"
-        "def install():\n"
-        "    ctx = current_context()\n"
-        "    return ctx.changed(summary=VALUE)\n",
+        """from ._helper import VALUE
+
+from kitup.context import current_context
+from kitup.results import CallResult
+
+
+def install():
+    ctx = current_context()
+    return ctx.changed(CallResult(changed=True, summary=VALUE))
+""",
     )
     write(external / "webserver" / "_helper.py", "VALUE = 'external helper'\n")
     root = tmp_path / "machine"
@@ -288,13 +297,14 @@ def test_project_allows_a_custom_module_name(tmp_path):
             "mytool.py": """
 from kitup import module
 from kitup.context import current_context
+from kitup.results import CallResult
 
 module("other")
 
 
 def install():
     ctx = current_context()
-    return ctx.changed(summary="install")
+    return ctx.changed(CallResult(changed=True, summary="install"))
 """
         },
     )

@@ -30,15 +30,13 @@ Run `cmd` unless a guard is already satisfied.
 ### Result fields
 
 - `cmd` — command and arguments.
-- `failed` — whether an executed command failed or could not start. Guarded
-  skips and dry runs report `False`.
-- `returncode` — exit code, or `127` when the command could not start (executed
-  results only).
-- `stdout` — captured standard output (executed results only).
-- `stderr` — captured standard error (executed results only).
-- `start` — UTC start timestamp in ISO 8601 format (executed results only).
-- `end` — UTC end timestamp in ISO 8601 format (executed results only).
-- `duration` — elapsed time in seconds (executed results only).
+- `failed` — whether the command failed or could not start; `False` for skips
+  and dry runs.
+- `returncode` — exit code, `127` if the command could not start, or `None` if
+  it did not execute.
+- `stdout`, `stderr` — captured output; empty if the command did not execute.
+- `start`, `end` — UTC ISO 8601 timestamps; `None` if the command did not execute.
+- `duration` — elapsed seconds; `0.0` if the command did not execute.
 
 ```python
 command.run(

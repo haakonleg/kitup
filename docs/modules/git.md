@@ -39,9 +39,9 @@ Ensure the repository `url` is checked out at `dest`.
 - `repo` — repository URL.
 - `dest` — checkout path.
 - `version` — requested version.
-- `previous_url` — previous origin URL, when it changed (update results only).
-- `before` — previous commit ID, when known (update results only).
-- `after` — desired commit ID, when known (update results only).
+- `previous_url` — previous origin URL after a URL change; `None` otherwise.
+- `before`, `after` — previous and desired commit IDs when known; `None`
+  otherwise.
 
 ```python
 from pathlib import Path

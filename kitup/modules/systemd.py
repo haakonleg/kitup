@@ -1,5 +1,6 @@
 """Systemd unit management."""
 
+from dataclasses import dataclass, field
 from typing import Final, Literal
 
 from ..context import TaskContext, current_context
@@ -40,9 +41,18 @@ _PAST_TENSE: Final = {
 _SHOW_PROPERTIES: Final = ("LoadState", "ActiveState", "UnitFileState", "LoadError")
 
 
+@dataclass(slots=True, kw_only=True)
+class UnitResult(CallResult):
+    """Result of ``systemd.unit``."""
+
+    unit: str = ""
+    scope: str = ""
+    actions: list[str] = field(default_factory=list)
+
+
 def unit(
     unit: str, *, enabled: bool | None = None, state: SystemdState | None = None, scope: str = "system"
-) -> CallResult:
+) -> UnitResult:
     """Ensure a unit's enabled and active state."""
     ctx = current_context()
     require_text(unit, "systemd unit")
@@ -84,17 +94,24 @@ def unit(
         summary = f"ensure {unit} is {' and '.join(wanted)}"
     else:
         summary = "; ".join(summaries)
-    return ctx.changed(changed=bool(actions), summary=summary, unit=unit, scope=scope, actions=actions)
+    return ctx.changed(UnitResult(changed=bool(actions), summary=summary, unit=unit, scope=scope, actions=actions))
 
 
-def daemon_reload(*, scope: str = "system") -> CallResult:
+@dataclass(slots=True, kw_only=True)
+class DaemonReloadResult(CallResult):
+    """Result of ``systemd.daemon_reload``."""
+
+    scope: str = ""
+
+
+def daemon_reload(*, scope: str = "system") -> DaemonReloadResult:
     """Reload systemd manager configuration."""
     ctx = current_context()
     base = _command(ctx, scope)
     if ctx.dry_run:
-        return ctx.changed(summary=f"would reload systemd ({scope})", scope=scope)
+        return ctx.changed(DaemonReloadResult(changed=True, summary=f"would reload systemd ({scope})", scope=scope))
     ctx.run(*base, "daemon-reload", sudo=scope == "system")
-    return ctx.changed(summary=f"reload systemd ({scope})", scope=scope)
+    return ctx.changed(DaemonReloadResult(changed=True, summary=f"reload systemd ({scope})", scope=scope))
 
 
 def _command(ctx: TaskContext, scope: str) -> list[str]:

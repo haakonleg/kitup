@@ -39,6 +39,7 @@ def test_native_values_are_formatted_and_idempotent(tmp_path, value, text, canon
 
     result = dconf.write("/org/example/a", value)
 
+    assert isinstance(result, dconf.WriteResult)
     assert result.changed is False
     assert ctx.changes == []
     assert argvs(command) == [
@@ -164,7 +165,7 @@ def test_absent_resets_the_key_or_noops_at_the_default(tmp_path):
         ["dconf", "read", "-d", "/org/example/theme"],
         ["dconf", "reset", "/org/example/theme"],
     ]
-    assert call_data(ctx.changes[0]) == {"paths": ["/org/example/theme"]}
+    assert call_data(ctx.changes[0]) == {"paths": ["/org/example/theme"], "values": {}}
     assert ctx.changes[0].action == "dconf.write"
     assert ctx.changes[0].summary == "reset /org/example/theme"
 
@@ -373,9 +374,10 @@ def test_load_is_idempotent_and_reports_only_listed_keys(tmp_path):
 
     result = dconf.load("/org/example/", content)
 
+    assert isinstance(result, dconf.LoadResult)
     assert result.changed is False
     assert result.summary == "ensure 2 keys under /org/example/"
-    assert call_data(result) == {"dir": "/org/example/", "paths": ["/org/example/a", "/org/example/b"]}
+    assert call_data(result) == {"dir": "/org/example/", "src": None, "paths": ["/org/example/a", "/org/example/b"]}
     assert ctx.changes == []
     assert argvs(command) == [
         ["dbus-run-session", "--", "dconf", "load", "/org/example/"],
@@ -423,7 +425,7 @@ def test_load_empty_content_is_a_no_op(tmp_path):
 
     assert result.changed is False
     assert result.summary == "ensure 0 keys under /org/example/"
-    assert call_data(result) == {"dir": "/org/example/", "paths": []}
+    assert call_data(result) == {"dir": "/org/example/", "src": None, "paths": []}
     assert len(command.calls) == 2
     assert ctx.changes == []
 
@@ -574,5 +576,57 @@ def test_load_canonicalizes_groups_relative_to_the_directory(tmp_path):
     result = dconf.load("/org/example/", "[sub]\na=1\n")
 
     assert result.changed is False
-    assert call_data(result) == {"dir": "/org/example/", "paths": ["/org/example/sub/a"]}
+    assert call_data(result) == {"dir": "/org/example/", "src": None, "paths": ["/org/example/sub/a"]}
     assert ctx.changes == []
+
+
+def test_write_and_load_results_have_a_typed_schema_across_branches(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0),
+        response(0, "[/]\norg/example/a='dark'\n"),
+        response(0, "'light'\n"),
+        response(0),
+    ]
+    make_context(tmp_path, command=command)
+    set_changed = dconf.write("/org/example/a", "dark")
+
+    command = FakeCommandRunner()
+    command.responses = [response(0), response(0, "[/]\norg/example/a='dark'\n"), response(0, "'dark'\n")]
+    make_context(tmp_path, command=command)
+    set_unchanged = dconf.write("/org/example/a", "dark")
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, "'dark'\n"), response(0, "'default'\n"), response(0)]
+    make_context(tmp_path, command=command)
+    reset_changed = dconf.write("/org/example/a", state="absent")
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, "'default'\n"), response(0, "'default'\n")]
+    make_context(tmp_path, command=command)
+    reset_unchanged = dconf.write("/org/example/a", state="absent")
+
+    assert set_changed.values == {"/org/example/a": "dark"}
+    assert reset_changed.values == {}
+    for result in (set_changed, set_unchanged, reset_changed, reset_unchanged):
+        assert isinstance(result, dconf.WriteResult)
+        assert result.action == "dconf.write"
+
+    content = "[/]\na=1\n"
+    command = FakeCommandRunner()
+    command.responses = [response(0), response(0, content), response(0, "1\n")]
+    make_context(tmp_path, command=command)
+    from_content = dconf.load("/org/example/", content)
+
+    source = tmp_path / "keyfile.ini"
+    source.write_text(content, encoding="utf-8")
+    command = FakeCommandRunner()
+    command.responses = [response(0), response(0, content), response(0, "1\n")]
+    make_context(tmp_path, command=command)
+    from_source = dconf.load("/org/example/", source=source)
+
+    assert from_content.src is None
+    assert from_source.src == str(source)
+    for result in (from_content, from_source):
+        assert isinstance(result, dconf.LoadResult)
+        assert result.action == "dconf.load"

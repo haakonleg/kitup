@@ -28,7 +28,7 @@ Set a key, or reset it to the value provided by the system databases.
 ### Result fields
 
 - `paths` — key paths in the call.
-- `values` — requested values (present results).
+- `values` — requested values; `{}` for resets.
 
 ```python
 dconf.write("/org/gnome/desktop/interface/color-scheme", "prefer-dark")
@@ -100,7 +100,7 @@ keyfile are left untouched, so `load()` only adds or updates values.
 
 - `dir` — directory the keys are loaded under.
 - `paths` — absolute key paths defined by the keyfile.
-- `src` — resolved source path, when `source` is used.
+- `src` — resolved source path, or `None` when `content` is used.
 
 ```python
 dconf.load(

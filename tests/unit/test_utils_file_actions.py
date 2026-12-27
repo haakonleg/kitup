@@ -6,15 +6,14 @@ import pytest
 
 from kitup.context import TaskContext
 from kitup.errors import TaskFailed
-from kitup.results import CallResult
 from kitup.utils import file_actions
 
 from .helpers import make_context
 
 
-def _apply_text(ctx: TaskContext, path: Path, text: str) -> CallResult:
+def _apply_text(ctx: TaskContext, path: Path, text: str) -> file_actions.ApplyOutcome:
     snapshot = file_actions.read_snapshot(ctx, path, sudo=False)
-    return file_actions.apply_text(ctx, path, text, snapshot=snapshot, summary="write", data={}, sudo=False)
+    return file_actions.apply_text(ctx, path, text, snapshot=snapshot, summary="write", sudo=False)
 
 
 def test_require_path_kind_applies_each_policy(tmp_path):

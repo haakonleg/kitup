@@ -3,9 +3,10 @@
 import json
 import os
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Final, Literal
 
 from ..context import TaskContext, current_context
 from ..errors import TaskFailed
@@ -32,6 +33,27 @@ from ..utils.validation import (
 module("pip", "Python packages via pip and pip.conf options.")
 
 
+@dataclass(slots=True, kw_only=True)
+class PackagesResult(CallResult):
+    """Result of ``pip.packages``."""
+
+    packages: list[str] = field(default_factory=list)
+    venv: str | None = None
+    added: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True, kw_only=True)
+class ConfigResult(CallResult):
+    """Result of ``pip.config``."""
+
+    path: str = ""
+    section: str | None = None
+    option: str | None = None
+    value: str | Sequence[str] | None = None
+    ini_action: str = ""
+
+
 type PipState = Literal["present", "absent", "latest"]
 type VenvState = Literal["exists", "created", "would-create", "missing"]
 
@@ -52,7 +74,7 @@ def packages(
     python: str | None = None,
     extra_args: Iterable[str] | str | None = None,
     sudo: bool = False,
-) -> CallResult:
+) -> PackagesResult:
     """Ensure Python packages are installed, up to date, or removed with pip.
 
     ``names`` may contain version specifiers, extras, VCS or archive URLs,
@@ -124,7 +146,7 @@ def config(
     venv: str | Path | None = None,
     path: str | Path | None = None,
     sudo: bool | None = None,
-) -> CallResult:
+) -> ConfigResult:
     """Set or remove one option in a pip configuration file.
 
     pip reads INI files at three levels: global (``/etc/pip.conf``), user
@@ -171,18 +193,27 @@ def config(
     if state == "present" and snapshot.info is None:
         file_actions.ensure_parent(ctx, target, sudo=sudo)
 
+    outcome = file_actions.apply_ini(
+        ctx,
+        target,
+        section=section,
+        option=option,
+        value=set_value,
+        match=None,
+        create=True,
+        sudo=sudo,
+        option_pattern=ini_ops.canonical_option_re(option),
+        snapshot=snapshot,
+    )
     return ctx.changed(
-        file_actions.apply_ini(
-            ctx,
-            target,
-            section=section,
-            option=option,
-            value=set_value,
-            match=None,
-            create=True,
-            sudo=sudo,
-            option_pattern=ini_ops.canonical_option_re(option),
-            snapshot=snapshot,
+        ConfigResult(
+            changed=outcome.changed,
+            summary=outcome.summary,
+            path=outcome.path,
+            section=outcome.section,
+            option=outcome.option,
+            value=outcome.value,
+            ini_action=outcome.ini_action,
         )
     )
 
@@ -197,10 +228,11 @@ def _ensure_present(
     sudo: bool,
     venv: Path | None,
     venv_state: VenvState,
-) -> CallResult:
+) -> PackagesResult:
     # A missing venv only happens in dry-run; everything would then be
     # installed into the fresh environment.
     upgrade = state == "latest"
+    venv_field = None if venv is None else str(venv)
     pending = (
         wanted if venv_state == "would-create" else _install_report(ctx, pip, wanted, extra, upgrade=upgrade, sudo=sudo)
     )
@@ -208,28 +240,26 @@ def _ensure_present(
         if venv_state == "created":
             # The venv was created above even though no package installs are
             # pending (for example when only ``pip`` itself is requested).
-            return _packages_result(
+            return PackagesResult(
                 changed=True,
                 summary=f"create venv {venv}",
-                wanted=wanted,
-                venv=venv,
-                added=[],
+                packages=wanted,
+                venv=venv_field,
             )
         desired = "up to date" if upgrade else "present"
-        return _packages_result(
+        return PackagesResult(
             changed=False,
             summary=f"ensure packages are {desired}: " + " ".join(wanted),
-            wanted=wanted,
-            venv=venv,
-            added=[],
+            packages=wanted,
+            venv=venv_field,
         )
 
     prefix = f"create venv {venv}; " if venv_state in ("created", "would-create") else ""
-    result = _packages_result(
+    result = PackagesResult(
         changed=True,
         summary=prefix + format_items(pending, sign="+"),
-        wanted=wanted,
-        venv=venv,
+        packages=wanted,
+        venv=venv_field,
         added=pending,
     )
     if ctx.dry_run:
@@ -252,8 +282,9 @@ def _ensure_absent(
     sudo: bool,
     venv: Path | None,
     venv_state: VenvState,
-) -> CallResult:
+) -> PackagesResult:
     installed: set[str] = set() if venv_state != "exists" else _installed_names(ctx, pip, sudo=sudo)
+    venv_field = None if venv is None else str(venv)
     targets: list[str] = []
     for name in wanted:
         dist = dist_name_of(name)
@@ -261,19 +292,18 @@ def _ensure_absent(
             targets.append(dist)
     targets = unique_strings(targets)
     if not targets:
-        return _packages_result(
+        return PackagesResult(
             changed=False,
             summary="ensure packages are absent: " + " ".join(wanted),
-            wanted=wanted,
-            venv=venv,
-            removed=[],
+            packages=wanted,
+            venv=venv_field,
         )
 
-    result = _packages_result(
+    result = PackagesResult(
         changed=True,
         summary=format_items(targets, sign="-"),
-        wanted=wanted,
-        venv=venv,
+        packages=wanted,
+        venv=venv_field,
         removed=targets,
     )
     if ctx.dry_run:
@@ -439,26 +469,6 @@ def _is_venv(ctx: TaskContext, venv: Path, *, sudo: bool) -> bool:
         file_actions.stat(ctx, venv / _VENV_PYTHON, sudo=sudo) is not None
         and file_actions.stat(ctx, venv / _VENV_CFG, sudo=sudo) is not None
     )
-
-
-def _packages_result(
-    *,
-    changed: bool,
-    summary: str,
-    wanted: list[str],
-    venv: Path | None,
-    added: list[str] | None = None,
-    removed: list[str] | None = None,
-) -> CallResult:
-    """Build the flat ``pip.packages`` call result for one invocation."""
-    data: dict[str, Any] = {"packages": wanted}
-    if venv is not None:
-        data["venv"] = str(venv)
-    if added is not None:
-        data["added"] = added
-    if removed is not None:
-        data["removed"] = removed
-    return CallResult(changed=changed, summary=summary, **data)
 
 
 def _require_absent_name(name: str) -> None:

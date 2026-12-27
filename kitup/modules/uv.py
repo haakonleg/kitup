@@ -10,9 +10,9 @@ import re
 import subprocess
 import tomllib
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Final, Literal
 
 from ..context import TaskContext, current_context
 from ..errors import TaskFailed
@@ -47,6 +47,36 @@ from ..utils.validation import (
 module("uv", "uv project dependencies, per-user CLI tools, and uv.toml options.")
 
 
+@dataclass(slots=True, kw_only=True)
+class DependenciesResult(CallResult):
+    """Result of ``uv.dependencies``."""
+
+    dependencies: list[str] = field(default_factory=list)
+    project: str = ""
+    added: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True, kw_only=True)
+class ToolsResult(CallResult):
+    """Result of ``uv.tools``."""
+
+    tools: list[str] = field(default_factory=list)
+    added: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True, kw_only=True)
+class ConfigResult(CallResult):
+    """Result of ``uv.config``."""
+
+    path: str = ""
+    table: str | None = None
+    key: str | None = None
+    value: toml_ops.NormalizedTomlValue = None
+    toml_action: str = ""
+
+
 type UvState = Literal["present", "absent", "latest"]
 
 _SYSTEM_CONFIG_PATH: Final = Path("/etc/uv/uv.toml")
@@ -63,7 +93,7 @@ def dependencies(
     group: str | None = None,
     python: str | None = None,
     extra_args: Iterable[str] | str | None = None,
-) -> CallResult:
+) -> DependenciesResult:
     """Ensure PEP 508 dependencies of a uv project are declared, up to date, or removed.
 
     ``names`` are registry requirement strings written into ``pyproject.toml``:
@@ -98,14 +128,14 @@ def dependencies(
     pyproject_info = file_actions.stat(ctx, pyproject, sudo=False)
     if pyproject_info is None and state == "absent":
         # Nothing to remove from a missing project.
-        return ctx.changed(_absent_no_change(wanted, project_path, state))
+        return ctx.changed(_absent_no_change(wanted, project_path))
 
     initialized = _init_project(ctx, pyproject_info, pyproject, project_path, python)
     snapshot, lines, table, key = _read_table(ctx, pyproject, initialized=initialized, state=state, group=group)
     current_raw = toml_ops.array_items(lines, table, key)
     if state == "absent" and group is not None and current_raw is None:
         # Undefined group: nothing to remove, and a sync probe would fail.
-        return ctx.changed(_absent_no_change(wanted, project_path, state))
+        return ctx.changed(_absent_no_change(wanted, project_path))
     current = current_raw if current_raw is not None else []
     desired, added, removed = _diff_dependencies(current, requirements, state=state)
     edits_needed = desired != current
@@ -127,9 +157,13 @@ def dependencies(
 
     if converged:
         desired_state = "up to date" if state == "latest" else state
-        data = _call_data("dependencies", wanted, state, project=str(project_path))
         return ctx.changed(
-            CallResult(changed=False, summary=f"ensure dependencies are {desired_state}: " + " ".join(wanted), **data)
+            DependenciesResult(
+                changed=False,
+                summary=f"ensure dependencies are {desired_state}: " + " ".join(wanted),
+                dependencies=wanted,
+                project=str(project_path),
+            )
         )
 
     parts: list[str] = []
@@ -141,13 +175,19 @@ def dependencies(
     elif added:
         parts.append(format_items(added, sign="+"))
     parts.append(f"sync {project_path}")
-    data = _call_data("dependencies", wanted, state, project=str(project_path), added=added, removed=removed)
-    result = CallResult(changed=True, summary="; ".join(parts), **data)
+    result = DependenciesResult(
+        changed=True,
+        summary="; ".join(parts),
+        dependencies=wanted,
+        project=str(project_path),
+        added=added,
+        removed=removed,
+    )
     if ctx.dry_run:
         return ctx.changed(result)
 
     if edits_needed:
-        _write_table(ctx, pyproject, snapshot, lines, table, key, desired, result.summary, data)
+        _write_table(ctx, pyproject, snapshot, lines, table, key, desired, result.summary)
     _sync_project(ctx, sync_base, upgrade_args, extra, project_path, check_args, lock_args)
     return ctx.changed(result)
 
@@ -158,7 +198,7 @@ def tools(
     state: UvState = "present",
     python: str | None = None,
     extra_args: Iterable[str] | str | None = None,
-) -> CallResult:
+) -> ToolsResult:
     """Ensure per-user uv CLI tools are installed, up to date, or uninstalled.
 
     ``names`` are registry requirement strings, including uv's ``{package}@latest``
@@ -263,14 +303,14 @@ def tools(
 
 def config(
     option: str,
-    value: str | bool | float | Iterable[str] | None = None,  # noqa: FBT001 - positional value matches the module API
+    value: toml_ops.TomlValue | None = None,
     *,
     state: State = "present",
     scope: Literal["system", "user", "project"] = "user",
     project: str | Path | None = None,
     path: str | Path | None = None,
     sudo: bool | None = None,
-) -> CallResult:
+) -> ConfigResult:
     """Set or remove one option in a uv configuration file.
 
     uv reads ``uv.toml`` at system, user, and project level, with project > user >
@@ -311,46 +351,47 @@ def config(
     elif value is not None:
         raise TaskFailed("config state 'absent' does not take a value")
 
+    outcome = toml_ops.apply_toml_key(ctx, target, table=table, key=option, value=value, sudo=sudo, rendered=rendered)
     return ctx.changed(
-        toml_ops.apply_toml_key(
-            ctx,
-            target,
-            table=table,
-            key=option,
-            value=value,
-            sudo=sudo,
-            rendered=rendered,
+        ConfigResult(
+            changed=outcome.changed,
+            summary=outcome.summary,
+            path=outcome.path,
+            table=outcome.table,
+            key=outcome.key,
+            value=outcome.value,
+            toml_action=outcome.toml_action,
         )
     )
 
 
-def _absent_no_change(wanted: list[str], project: Path, state: UvState) -> CallResult:
+def _absent_no_change(wanted: list[str], project: Path) -> DependenciesResult:
     """Build the ``changed=False`` result for ``state="absent"`` with nothing to remove."""
-    return CallResult(
+    return DependenciesResult(
         changed=False,
         summary="ensure dependencies are absent: " + " ".join(wanted),
-        **_call_data("dependencies", wanted, state, project=str(project)),
+        dependencies=wanted,
+        project=str(project),
     )
 
 
-def _tools_no_change(wanted: list[str], state: UvState) -> CallResult:
+def _tools_no_change(wanted: list[str], state: UvState) -> ToolsResult:
     """Build the ``changed=False`` result for ``uv.tools`` when the desired state already holds."""
     desired = "up to date" if state == "latest" else state
-    return CallResult(
+    return ToolsResult(
         changed=False,
         summary=f"ensure tools are {desired}: " + " ".join(wanted),
-        **_call_data("tools", wanted, state),
+        tools=wanted,
     )
 
 
-def _tools_changed(wanted: list[str], state: UvState, items: list[str]) -> CallResult:
+def _tools_changed(wanted: list[str], state: UvState, items: list[str]) -> ToolsResult:
     """Build the ``changed=True`` result for ``uv.tools`` from the added or removed items."""
     sign = "-" if state == "absent" else "+"
-    return CallResult(
-        changed=True,
-        summary=" ".join(f"{sign}{item}" for item in items),
-        **_call_data("tools", wanted, state, added=items, removed=items),
-    )
+    summary = " ".join(f"{sign}{item}" for item in items)
+    if state == "absent":
+        return ToolsResult(changed=True, summary=summary, tools=wanted, removed=items)
+    return ToolsResult(changed=True, summary=summary, tools=wanted, added=items)
 
 
 def _check_args(base: list[str], extra: list[str], upgrade: list[str] | None = None) -> list[str]:
@@ -421,7 +462,6 @@ def _write_table(
     key: str,
     desired: list[str],
     summary: str,
-    data: dict[str, Any],
 ) -> None:
     """Write the edited dependency table into ``pyproject.toml``."""
     new_lines, _ = toml_ops.set_array(lines, table, key, desired)
@@ -434,7 +474,6 @@ def _write_table(
         new_text,
         snapshot=snapshot,
         summary=summary,
-        data=data,
         sudo=False,
     )
 
@@ -534,24 +573,6 @@ def _project_env_exists(ctx: TaskContext, project_path: Path) -> bool:
         env = project_path / env
     info = file_actions.stat(ctx, env, sudo=False, follow=True)
     return info is not None and info.is_dir
-
-
-def _call_data(
-    field: str,
-    wanted: list[str],
-    state: UvState,
-    *,
-    added: list[str] | None = None,
-    removed: list[str] | None = None,
-    **fields: object,
-) -> dict[str, Any]:
-    """Build the flat call data for one ``uv`` module invocation (``dependencies`` or ``tools``)."""
-    data: dict[str, Any] = {field: wanted, **fields}
-    if state == "absent":
-        data["removed"] = removed if removed is not None else []
-    else:
-        data["added"] = added if added is not None else []
-    return data
 
 
 def _try_parse_requirement(item: str) -> Requirement | None:

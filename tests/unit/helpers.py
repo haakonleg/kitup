@@ -8,6 +8,7 @@ import threading
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import fields
 from io import StringIO
 from pathlib import Path
 from types import ModuleType
@@ -85,8 +86,12 @@ def cleanup_imported_trees() -> None:
 
 
 def call_data(result: CallResult) -> dict[str, Any]:
-    """Return a call's data fields without the reserved keys."""
-    return {key: value for key, value in result.items() if key not in {"action", "changed", "summary"}}
+    """Return a typed call's payload fields without the reserved base fields."""
+    return {
+        item.name: getattr(result, item.name)
+        for item in fields(result)
+        if item.name not in {"action", "changed", "summary"}
+    }
 
 
 def completed(

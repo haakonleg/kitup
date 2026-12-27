@@ -1,6 +1,7 @@
 """Podman container lifecycle management."""
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 
 from ...context import TaskContext, current_context
 from ...errors import TaskFailed
@@ -31,6 +32,15 @@ from .common import (
 )
 
 
+@dataclass(slots=True, kw_only=True)
+class ContainerResult(CallResult):
+    """Result of ``podman.container``."""
+
+    container: str = ""
+    image: str | None = None
+    actions: list[str] = field(default_factory=list)
+
+
 def container(
     name: str,
     *,
@@ -42,7 +52,7 @@ def container(
     stop_timeout: int | None = None,
     timeout: float = 600,
     sudo: bool = False,
-) -> CallResult:
+) -> ContainerResult:
     """Ensure a container is created, started, stopped, or absent.
 
     With ``image`` given, config drift recreates an existing container
@@ -146,11 +156,13 @@ def container(
 
     summary = "; ".join(f"{action} container {name}" for action in actions)
     return ctx.changed(
-        changed=bool(actions),
-        summary=summary or f"ensure container {name} is {state}",
-        container=name,
-        image=image,
-        actions=actions,
+        ContainerResult(
+            changed=bool(actions),
+            summary=summary or f"ensure container {name} is {state}",
+            container=name,
+            image=image,
+            actions=actions,
+        )
     )
 
 

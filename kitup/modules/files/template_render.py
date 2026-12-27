@@ -1,6 +1,7 @@
 """Idempotent Jinja2 template rendering to managed files."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any, Final
@@ -17,6 +18,14 @@ from .jinja_helpers import JINJA_FILTERS, JINJA_TESTS
 _RESERVED_VARIABLES: Final = frozenset({"vars", "facts"})
 
 
+@dataclass(slots=True, kw_only=True)
+class TemplateResult(CallResult):
+    """Result of ``files.template``."""
+
+    dest: str = ""
+    src: str = ""
+
+
 def template(
     src: str | Path,
     dest: str | Path,
@@ -28,7 +37,7 @@ def template(
     owner: str | int | None = None,
     group: str | int | None = None,
     sudo: bool = False,
-) -> CallResult:
+) -> TemplateResult:
     """Render a Jinja2 template into a managed file.
 
     ``src`` resolves like :func:`kitup.modules.files.copy`. Absolute paths are
@@ -58,19 +67,19 @@ def template(
     text = _read_template(ctx, source)
     rendered = _render(ctx, source, text, extra, trim_blocks=trim_blocks, lstrip_blocks=lstrip_blocks)
 
+    outcome = file_actions.apply_bytes(
+        ctx,
+        target,
+        rendered.encode("utf-8"),
+        mode=mode,
+        owner=owner,
+        group=group,
+        summary=f"render {source_label} -> {target}",
+        unchanged_summary=f"ensure {target} from {source_label}",
+        sudo=sudo,
+    )
     return ctx.changed(
-        file_actions.apply_bytes(
-            ctx,
-            target,
-            rendered.encode("utf-8"),
-            mode=mode,
-            owner=owner,
-            group=group,
-            summary=f"render {source_label} -> {target}",
-            unchanged_summary=f"ensure {target} from {source_label}",
-            data={"dest": str(target), "src": str(source)},
-            sudo=sudo,
-        )
+        TemplateResult(changed=outcome.changed, summary=outcome.summary, dest=str(target), src=str(source))
     )
 
 

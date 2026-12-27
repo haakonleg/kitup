@@ -59,6 +59,8 @@ def test_hostname_matching_clearing_and_managing_static_and_pretty(tmp_path):
         ["hostnamectl", "hostname", "--pretty"],
     ]
     assert call_data(ctx.changes[0]) == {"hostnames": {"pretty": ""}}
+    assert isinstance(ctx.changes[0], host.HostnameResult)
+    assert ctx.changes[0].action == "host.hostname"
     assert ctx.changes[0].summary == "clear pretty hostname"
 
     command = FakeCommandRunner()
@@ -83,6 +85,7 @@ def test_hostname_matching_clearing_and_managing_static_and_pretty(tmp_path):
         ["hostnamectl", "hostname", "--pretty"],
     ]
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.changes[0], host.HostnameResult)
     assert call_data(ctx.changes[0]) == {
         "hostnames": {"static": "workstation", "pretty": "Workstation"},
     }
@@ -186,13 +189,16 @@ def test_timezone_matching_and_changing(tmp_path):
     command.responses = [response(0, "Timezone=Europe/Oslo\n")]
     ctx = make_host_context(tmp_path, command=command)
 
-    host.timezone("Europe/Oslo")
+    result = host.timezone("Europe/Oslo")
 
     assert argvs(command) == [
         ["timedatectl", "show", "--property=Timezone"],
     ]
     assert command.calls[0][1]["sudo"] is False
     assert ctx.changes == []
+    assert isinstance(result, host.TimezoneResult)
+    assert result.action == "host.timezone"
+    assert result.changed is False
 
     command = FakeCommandRunner()
     command.responses = [
@@ -211,6 +217,7 @@ def test_timezone_matching_and_changing(tmp_path):
     ]
     assert command.calls[1][1]["sudo"] is True
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.changes[0], host.TimezoneResult)
     assert call_data(ctx.changes[0]) == {"timezone": "Europe/Oslo"}
     assert ctx.changes[0].action == "host.timezone"
     assert ctx.changes[0].summary == "set time zone Europe/Oslo"
@@ -284,6 +291,8 @@ def test_ntp_matching_changing_and_capability_failures(tmp_path):
     ]
     assert command.calls[1][1]["sudo"] is True
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.changes[0], host.NtpResult)
+    assert ctx.changes[0].action == "host.ntp"
     assert call_data(ctx.changes[0]) == {"ntp": True}
     assert ctx.changes[0].summary == "enable network time synchronization"
 
@@ -291,6 +300,7 @@ def test_ntp_matching_changing_and_capability_failures(tmp_path):
     ctx = make_host_context(tmp_path, command=command)
     host.ntp(enabled=False)
     assert command.calls[-1][0] == ["timedatectl", "set-ntp", "false"]
+    assert isinstance(ctx.changes[0], host.NtpResult)
     assert call_data(ctx.changes[0]) == {"ntp": False}
     assert ctx.changes[0].summary == "disable network time synchronization"
 
@@ -328,6 +338,8 @@ def test_rtc_local_matching_switching_and_verification_failure(tmp_path):
     ]
     assert command.calls[1][1]["sudo"] is True
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.changes[0], host.RtcLocalResult)
+    assert ctx.changes[0].action == "host.rtc_local"
     assert call_data(ctx.changes[0]) == {"rtc_local": True}
     assert ctx.changes[0].summary == "set RTC to local time"
 
@@ -429,6 +441,8 @@ def test_locale_changes_all_requested_values_including_language(tmp_path):
     ]
     assert command.calls[1][1]["sudo"] is True
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.changes[0], host.LocaleResult)
+    assert ctx.changes[0].action == "host.locale"
     assert call_data(ctx.changes[0]) == {
         "locale": {"LANG": "en_US.UTF-8", "LC_TIME": "en_GB.UTF-8"},
     }

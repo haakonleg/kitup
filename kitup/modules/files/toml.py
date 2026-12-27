@@ -1,5 +1,6 @@
 """Idempotent TOML file editing."""
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...context import current_context
@@ -8,6 +9,17 @@ from ...results import CallResult
 from ...utils import toml as toml_ops
 from ...utils.paths import expand_path
 from ...utils.validation import State, require_bool, require_path, require_state
+
+
+@dataclass(slots=True, kw_only=True)
+class TomlResult(CallResult):
+    """Result of ``files.toml``."""
+
+    path: str = ""
+    table: str | None = None
+    key: str | None = None
+    value: toml_ops.NormalizedTomlValue = None
+    toml_action: str = ""
 
 
 def toml(
@@ -19,7 +31,7 @@ def toml(
     state: State = "present",
     create: bool = True,
     sudo: bool = False,
-) -> CallResult:
+) -> TomlResult:
     """Set or remove one key in a TOML file, table by table.
 
     ``table`` is a dotted table path (``tool.uv``); ``None`` edits the
@@ -61,15 +73,24 @@ def toml(
     elif value is not None:
         raise TaskFailed("toml state 'absent' does not take a value")
 
+    outcome = toml_ops.apply_toml_key(
+        ctx,
+        expand_path(path, error=TaskFailed),
+        table=table,
+        key=key,
+        value=value,
+        create=create,
+        sudo=sudo,
+        rendered=rendered,
+    )
     return ctx.changed(
-        toml_ops.apply_toml_key(
-            ctx,
-            expand_path(path, error=TaskFailed),
-            table=table,
-            key=key,
-            value=value,
-            create=create,
-            sudo=sudo,
-            rendered=rendered,
+        TomlResult(
+            changed=outcome.changed,
+            summary=outcome.summary,
+            path=outcome.path,
+            table=outcome.table,
+            key=outcome.key,
+            value=outcome.value,
+            toml_action=outcome.toml_action,
         )
     )

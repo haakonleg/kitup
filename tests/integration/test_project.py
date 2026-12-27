@@ -18,21 +18,23 @@ def test_project_merges_vars_and_resolves_dependencies(tmp_path: Path, capsys: p
                 "main.py": "from kitup import bundle\n\nbundle('Base')\n",
                 "tasks.py": """
                 from kitup import ctx, task
+                from kitup.results import UntypedCallResult
 
                 @task
                 def show():
                     value = f"{ctx.vars.BASE}/{ctx.vars.CHILD}"
-                    ctx.changed(summary=value, value=value)
+                    ctx.changed(UntypedCallResult(changed=True, summary=value, data={"value": value}))
                 """,
             },
             "extra": {
                 "main.py": "from kitup import bundle\n\nbundle('Extra', depends_on=['base'])\n",
                 "tasks.py": """
                 from kitup import ctx, task
+                from kitup.results import CallResult
 
                 @task
                 def extra():
-                    ctx.changed(summary="extra")
+                    ctx.changed(CallResult(changed=True, summary="extra"))
                 """,
             },
         },
@@ -55,20 +57,22 @@ def test_preset_selects_bundles(tmp_path: Path, capsys: pytest.CaptureFixture[st
                 "main.py": "from kitup import bundle\n\nbundle('Base')\n",
                 "tasks.py": """
                 from kitup import ctx, task
+                from kitup.results import CallResult
 
                 @task
                 def base_task():
-                    ctx.changed(summary="base")
+                    ctx.changed(CallResult(changed=True, summary="base"))
                 """,
             },
             "extra": {
                 "main.py": "from kitup import bundle\n\nbundle('Extra')\n",
                 "tasks.py": """
                 from kitup import ctx, task
+                from kitup.results import CallResult
 
                 @task
                 def extra_task():
-                    ctx.changed(summary="extra")
+                    ctx.changed(CallResult(changed=True, summary="extra"))
                 """,
             },
         },
@@ -88,7 +92,13 @@ def test_bundle_path_loads_external_bundles(tmp_path: Path, capsys: pytest.Captu
         bundles={
             "base": {
                 "main.py": "from kitup import bundle\n\nbundle('Base')\n",
-                "tasks.py": "from kitup import ctx, task\n\n@task\ndef base_task():\n    ctx.changed(summary='base')\n",
+                "tasks.py": """from kitup import ctx, task
+from kitup.results import CallResult
+
+@task
+def base_task():
+    ctx.changed(CallResult(changed=True, summary='base'))
+""",
             }
         },
     )
@@ -96,7 +106,13 @@ def test_bundle_path_loads_external_bundles(tmp_path: Path, capsys: pytest.Captu
     folder = external / "extra"
     folder.mkdir(parents=True)
     (folder / "tasks.py").write_text(
-        "from kitup import ctx, task\n\n@task\ndef extra_task():\n    ctx.changed(summary='external')\n",
+        """from kitup import ctx, task
+from kitup.results import CallResult
+
+@task
+def extra_task():
+    ctx.changed(CallResult(changed=True, summary='external'))
+""",
         encoding="utf-8",
     )
 
@@ -115,12 +131,13 @@ def test_files_and_modules_paths_load_external_sources(tmp_path: Path, capsys: p
                 "tasks.py": """
                 from kitup import ctx, task
                 from modules import external
+                from kitup.results import CallResult
 
                 @task
                 def show():
                     result = external.install()
                     content = (ctx.files / "message.txt").read_text().strip()
-                    ctx.changed(summary=f"{result.summary}; {content}")
+                    ctx.changed(CallResult(changed=True, summary=f"{result.summary}; {content}"))
                 """
             }
         },
@@ -133,13 +150,14 @@ def test_files_and_modules_paths_load_external_sources(tmp_path: Path, capsys: p
         """
         from kitup import module
         from kitup.context import current_context
+        from kitup.results import CallResult
 
         module("external")
 
 
         def install():
             ctx = current_context()
-            return ctx.changed(summary="external module")
+            return ctx.changed(CallResult(changed=True, summary="external module"))
         """,
     )
 
@@ -167,10 +185,11 @@ def test_var_file_adds_values_after_discovered_vars(tmp_path: Path, capsys: pyte
                 "main.py": "from kitup import bundle\n\nbundle('Base')\n",
                 "tasks.py": """
                 from kitup import ctx, task
+                from kitup.results import CallResult
 
                 @task
                 def show():
-                    ctx.changed(summary=f"secret={ctx.vars.SECRET}")
+                    ctx.changed(CallResult(changed=True, summary=f"secret={ctx.vars.SECRET}"))
                 """,
             }
         },

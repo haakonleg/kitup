@@ -13,13 +13,11 @@ modules.
 
 ## Return values
 
-Methods that manage system state return a `CallResult`. It records what the call
-did and the data fields documented on each module page:
+Methods that manage system state return a `CallResult` with these fields:
 
 - `action` — method identifier, such as `"files.file"`.
-- `changed` — `True` when the call changed something, `False` when the system
-  already matched the requested state.
-- `summary` — short human-readable description of the result.
+- `changed` — whether the call reports a change, including in a dry run.
+- `summary` — short description of the result.
 - Method-specific fields, such as `path` for `files.file()`.
 
 ```python
@@ -28,14 +26,12 @@ if result.changed:
     ctx.note(result.summary)
 ```
 
-Results can be read as attributes or as dictionary keys, for example
-`result.changed` or `result["path"]`.
+Read fields as attributes, for example `result.changed` or `result.path`.
+Fields that do not apply are `None`, empty, `False`, or zero, as described below.
 
 Some methods only read data and return it directly instead of a `CallResult`.
 For example, `download.to_bytes()` returns `bytes`. These methods do not record
 changes.
-
-Each module page documents its parameters, result fields, and usage examples.
 
 - [dnf](dnf.md) — RPM packages, groups, repositories, COPR, and dnf.conf options
 - [flatpak](flatpak.md) — Flatpak remotes, applications, and runtimes

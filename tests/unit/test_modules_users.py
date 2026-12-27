@@ -220,7 +220,9 @@ def test_create_user_with_attributes_and_options(tmp_path, monkeypatch):
     assert store.shadows["alice"] == PASSWORD
     assert call_data(ctx.changes[0]) == {
         "user": "alice",
+        "changed_attributes": ["uid", "group", "home", "shell", "password"],
     }
+    assert isinstance(ctx.changes[0], users.UserResult)
     assert ctx.changes[0].action == "users.user"
     assert ctx.changes[0].summary == "create user alice; set password for alice"
     assert argvs(store) == [
@@ -364,7 +366,7 @@ def test_remove_user_scenarios(tmp_path, monkeypatch):
 
     users.user("alice", state="absent")
     assert "alice" not in store.users
-    assert call_data(ctx.changes[0]) == {"user": "alice"}
+    assert call_data(ctx.changes[0]) == {"user": "alice", "changed_attributes": []}
     assert ctx.changes[0].action == "users.user"
     assert ctx.changes[0].summary == "remove user alice"
     assert ["userdel", "alice"] in argvs(store)
@@ -382,6 +384,7 @@ def test_group_lifecycle_scenarios(tmp_path, monkeypatch):
     users.group("devs", gid=1500)
     assert store.groups["devs"] == {"gid": 1500, "members": []}
     assert call_data(ctx.changes[0]) == {"group": "devs"}
+    assert isinstance(ctx.changes[0], users.GroupResult)
     assert ctx.changes[0].action == "users.group"
     assert ["groupadd", "-g", "1500", "devs"] in argvs(store)
 
@@ -442,6 +445,7 @@ def test_membership_add_remove_and_failures(tmp_path, monkeypatch):
     users.membership("alice", "devs")
     assert store.groups["devs"]["members"] == ["alice"]
     assert call_data(ctx.changes[0]) == {"user": "alice", "group": "devs"}
+    assert isinstance(ctx.changes[0], users.MembershipResult)
     assert ctx.changes[0].action == "users.membership"
 
     before = len(store.calls)
@@ -499,6 +503,7 @@ def test_dry_run_reports_without_mutating(tmp_path, monkeypatch):
 
     assert call_data(ctx.changes[0]) == {
         "user": "alice",
+        "changed_attributes": ["uid", "group", "home", "shell", "password"],
     }
     assert call_data(ctx.changes[1]) == {"group": "newgroup"}
     assert ctx.changes[1].action == "users.group"
@@ -579,3 +584,24 @@ def test_lookup_failures(tmp_path, monkeypatch):
     monkeypatch.setattr(grp, "getgrnam", fail)
     with pytest.raises(TaskFailed, match="could not look up group devs"):
         users.group("devs")
+
+
+def test_user_results_have_a_typed_schema_across_branches(tmp_path, monkeypatch):
+    store = FakeAccounts()
+    store.add_group("devs", gid=1500)
+    _ctx, store = make_users_context(tmp_path, monkeypatch=monkeypatch, accounts=store)
+
+    created = users.user("alice", uid=1001, group="devs", home="/home/alice", shell="/bin/bash")
+    modified = users.user("alice", shell="/bin/zsh")
+    unchanged = users.user("alice", shell="/bin/zsh")
+    removed = users.user("alice", state="absent")
+    already_absent = users.user("alice", state="absent")
+
+    assert created.changed_attributes == ["uid", "group", "home", "shell"]
+    assert modified.changed_attributes == ["shell"]
+    assert unchanged.changed_attributes == []
+    assert removed.changed_attributes == []
+    assert already_absent.changed_attributes == []
+    for result in (created, modified, unchanged, removed, already_absent):
+        assert isinstance(result, users.UserResult)
+        assert result.action == "users.user"

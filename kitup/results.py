@@ -1,4 +1,4 @@
-"""Result and call-tracking data structures used by the runner."""
+"""Typed result and call-tracking data structures used by the runner."""
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -6,40 +6,36 @@ from enum import StrEnum
 from typing import Any, Literal
 
 from .registry import Task
-from .utils.mapping import AttrDict
 
 
-class CallResult(AttrDict):
-    """Result of a module call, with change data inlined.
+@dataclass(slots=True, kw_only=True)
+class CallResult:
+    """Base result of a module call, also used directly for no-payload calls.
 
-    ``action``, ``changed``, and ``summary`` are reserved keys. ``action``
-    identifies the API method as ``"<module>.<method>"``. Every other keyword
-    argument is stored as a top-level data field and is also available as an
-    attribute.
-
-    An empty ``action`` is a sentinel: :meth:`TaskContext.changed` fills it in
-    from the calling module when the call is recorded.
+    ``changed`` and ``summary`` are required keyword-only fields. ``action``
+    identifies the API method as ``"<module>.<method>"``; an empty action is a
+    sentinel that :meth:`TaskContext.changed` fills from the calling frame.
+    Subclasses declare their payload as typed dataclass fields with neutral
+    defaults.
     """
 
-    def __init__(self, *, action: str = "", changed: bool, summary: str, **data: Any) -> None:
-        if not isinstance(action, str):
+    action: str = ""
+    changed: bool
+    summary: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.action, str):
             raise TypeError("action must be a string")
-        super().__init__(action=action, changed=changed, summary=summary, **data)
 
-    @property
-    def action(self) -> str:
-        """API method that produced the call, as ``"<module>.<method>"``."""
-        return str(self["action"])
 
-    @property
-    def changed(self) -> bool:
-        """Whether the call changed something."""
-        return bool(self["changed"])
+@dataclass(slots=True, kw_only=True)
+class UntypedCallResult(CallResult):
+    """Result with an ad-hoc ``data`` payload for task code without a schema.
 
-    @property
-    def summary(self) -> str:
-        """Short human-readable description of the call."""
-        return str(self["summary"])
+    Payload keys are accessed through ``data`` and have no per-key type hints.
+    """
+
+    data: dict[str, Any] = field(default_factory=dict)
 
 
 def format_items(items: Iterable[str], *, sign: Literal["+", "-"]) -> str:

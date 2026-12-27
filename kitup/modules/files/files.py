@@ -1,5 +1,6 @@
 """Idempotent file, directory, symlink, and move operations."""
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...context import TaskContext, current_context
@@ -20,6 +21,13 @@ from ...utils.validation import (
 )
 
 
+@dataclass(slots=True, kw_only=True)
+class FileResult(CallResult):
+    """Result of ``files.file``."""
+
+    path: str = ""
+
+
 def file(
     path: str | Path,
     *,
@@ -29,7 +37,7 @@ def file(
     owner: str | int | None = None,
     group: str | int | None = None,
     sudo: bool = False,
-) -> CallResult:
+) -> FileResult:
     """Ensure a text file exists with optional content, or is absent.
 
     ``sudo=True`` performs the operation through the privileged worker.
@@ -45,35 +53,27 @@ def file(
     if state == "absent":
         info = file_actions.stat(ctx, target, sudo=sudo)
         require_path_kind(target, info, policy=PathPolicy.NOT_DIRECTORY)
-        return ctx.changed(
-            file_actions.remove(
-                ctx,
-                target,
-                info,
-                force=False,
-                sudo=sudo,
-                unchanged_summary=f"ensure {target} is absent",
-            )
+        outcome = file_actions.remove(
+            ctx, target, info, force=False, sudo=sudo, unchanged_summary=f"ensure {target} is absent"
         )
+        return ctx.changed(FileResult(changed=outcome.changed, summary=outcome.summary, path=str(target)))
 
     if content is None:
         info = file_actions.stat(ctx, target, sudo=sudo)
         require_path_kind(target, info, policy=PathPolicy.FILE)
         if info is not None:
-            return ctx.changed(
-                file_actions.reconcile_metadata(
-                    ctx,
-                    target,
-                    info,
-                    mode=mode,
-                    owner=owner,
-                    group=group,
-                    summary=f"update metadata for {target}",
-                    unchanged_summary=f"ensure file {target}",
-                    data={"path": str(target)},
-                    sudo=sudo,
-                )
+            outcome = file_actions.reconcile_metadata(
+                ctx,
+                target,
+                info,
+                mode=mode,
+                owner=owner,
+                group=group,
+                summary=f"update metadata for {target}",
+                unchanged_summary=f"ensure file {target}",
+                sudo=sudo,
             )
+            return ctx.changed(FileResult(changed=outcome.changed, summary=outcome.summary, path=str(target)))
         snapshot = file_actions.FileSnapshot(None)
         data = b""
         summary = f"create {target}"
@@ -82,21 +82,27 @@ def file(
         snapshot = file_actions.read_snapshot(ctx, target, sudo=sudo, content_size=len(data))
         summary = f"write {target}"
 
-    return ctx.changed(
-        file_actions.apply_bytes(
-            ctx,
-            target,
-            data,
-            snapshot=snapshot,
-            mode=mode,
-            owner=owner,
-            group=group,
-            summary=summary,
-            unchanged_summary=f"ensure file {target}",
-            data={"path": str(target)},
-            sudo=sudo,
-        )
+    outcome = file_actions.apply_bytes(
+        ctx,
+        target,
+        data,
+        snapshot=snapshot,
+        mode=mode,
+        owner=owner,
+        group=group,
+        summary=summary,
+        unchanged_summary=f"ensure file {target}",
+        sudo=sudo,
     )
+    return ctx.changed(FileResult(changed=outcome.changed, summary=outcome.summary, path=str(target)))
+
+
+@dataclass(slots=True, kw_only=True)
+class CopyResult(CallResult):
+    """Result of ``files.copy``."""
+
+    path: str = ""
+    src: str = ""
 
 
 def copy(
@@ -107,7 +113,7 @@ def copy(
     owner: str | int | None = None,
     group: str | int | None = None,
     sudo: bool = False,
-) -> CallResult:
+) -> CopyResult:
     """Copy one regular file, preserving its mode unless overridden.
 
     Relative ``src`` paths resolve against the bundle's merged ``files`` view, so
@@ -133,21 +139,20 @@ def copy(
     require_path_kind(target, target_info, policy=PathPolicy.REPLACEABLE, label="destination")
 
     resolved_mode = source_info.mode if mode is None else mode
-    data: dict[str, object] = {"path": str(target), "src": str(source)}
     if comparison.equal:
+        outcome = file_actions.reconcile_metadata(
+            ctx,
+            target,
+            target_info,
+            mode=resolved_mode,
+            owner=owner,
+            group=group,
+            summary=f"copy {source_label} -> {target}",
+            unchanged_summary=f"ensure {target} from {source_label}",
+            sudo=sudo,
+        )
         return ctx.changed(
-            file_actions.reconcile_metadata(
-                ctx,
-                target,
-                target_info,
-                mode=resolved_mode,
-                owner=owner,
-                group=group,
-                summary=f"copy {source_label} -> {target}",
-                unchanged_summary=f"ensure {target} from {source_label}",
-                data=data,
-                sudo=sudo,
-            )
+            CopyResult(changed=outcome.changed, summary=outcome.summary, path=str(target), src=str(source))
         )
 
     source_content: bytes | None = None
@@ -168,20 +173,26 @@ def copy(
             sudo=sudo,
         )
 
-    return ctx.changed(
-        file_actions.apply_change(
-            ctx,
-            target,
-            summary=f"copy {source_label} -> {target}",
-            data=data,
-            sudo=sudo,
-            old=target_content,
-            new=source_content,
-            write=write,
-            owner=owner,
-            group=group,
-        )
+    outcome = file_actions.apply_change(
+        ctx,
+        target,
+        summary=f"copy {source_label} -> {target}",
+        sudo=sudo,
+        old=target_content,
+        new=source_content,
+        write=write,
+        owner=owner,
+        group=group,
     )
+    return ctx.changed(CopyResult(changed=outcome.changed, summary=outcome.summary, path=str(target), src=str(source)))
+
+
+@dataclass(slots=True, kw_only=True)
+class MoveResult(CallResult):
+    """Result of ``files.move``."""
+
+    dest: str = ""
+    src: str = ""
 
 
 def move(
@@ -192,7 +203,7 @@ def move(
     owner: str | int | None = None,
     group: str | int | None = None,
     sudo: bool = False,
-) -> CallResult:
+) -> MoveResult:
     """Move one regular file, preserving its mode and ownership when renamed.
 
     Unlike :func:`copy`, ``src`` is used as given and is not resolved against
@@ -215,8 +226,8 @@ def move(
     source_info = file_actions.stat(ctx, source, sudo=sudo)
     target_info = file_actions.stat(ctx, target, sudo=sudo)
 
-    def reconcile(*, unchanged_summary: str | None = None) -> CallResult:
-        return file_actions.reconcile_metadata(
+    def reconcile(*, unchanged_summary: str | None = None) -> MoveResult:
+        outcome = file_actions.reconcile_metadata(
             ctx,
             target,
             target_info,
@@ -225,8 +236,13 @@ def move(
             group=group,
             summary=f"update metadata for {target}",
             unchanged_summary=unchanged_summary or f"ensure metadata for {target}",
-            data={"dest": str(target), "src": str(source)},
             sudo=sudo,
+        )
+        return MoveResult(
+            changed=outcome.changed,
+            summary=outcome.summary,
+            dest=str(target),
+            src=str(source),
         )
 
     if source_info is None:
@@ -241,9 +257,9 @@ def move(
     move_summary = f"move {source} -> {target}"
     metadata_requested = mode is not None or owner is not None or group is not None
 
-    def result(*, metadata: bool) -> CallResult:
+    def result(*, metadata: bool) -> MoveResult:
         summary = f"{move_summary}; update metadata for {target}" if metadata else move_summary
-        return CallResult(changed=True, summary=summary, dest=str(target), src=str(source))
+        return MoveResult(changed=True, summary=summary, dest=str(target), src=str(source))
 
     if not ctx.dry_run:
         file_actions.require_parent(ctx, target, sudo=sudo)
@@ -263,6 +279,13 @@ def move(
     return ctx.changed(result(metadata=False))
 
 
+@dataclass(slots=True, kw_only=True)
+class DirectoryResult(CallResult):
+    """Result of ``files.directory``."""
+
+    path: str = ""
+
+
 def directory(
     path: str | Path,
     *,
@@ -273,7 +296,7 @@ def directory(
     owner: str | int | None = None,
     group: str | int | None = None,
     sudo: bool = False,
-) -> CallResult:
+) -> DirectoryResult:
     """Ensure a directory exists or is absent.
 
     ``parents=True`` creates missing parent directories with the same ``mode``,
@@ -296,19 +319,13 @@ def directory(
         info = file_actions.stat(ctx, target, sudo=sudo)
         if info is None:
             return ctx.changed(
-                CallResult(changed=False, summary=f"ensure directory {target} is absent", path=str(target))
+                DirectoryResult(changed=False, summary=f"ensure directory {target} is absent", path=str(target))
             )
         require_path_kind(target, info, policy=PathPolicy.DIRECTORY)
-        return ctx.changed(
-            file_actions.remove(
-                ctx,
-                target,
-                info,
-                force=force,
-                sudo=sudo,
-                unchanged_summary=f"ensure directory {target} is absent",
-            )
+        outcome = file_actions.remove(
+            ctx, target, info, force=force, sudo=sudo, unchanged_summary=f"ensure directory {target} is absent"
         )
+        return ctx.changed(DirectoryResult(changed=outcome.changed, summary=outcome.summary, path=str(target)))
 
     info = file_actions.stat(ctx, target, sudo=sudo)
     require_path_kind(target, info, policy=PathPolicy.DIRECTORY)
@@ -340,25 +357,31 @@ def directory(
                 sudo=sudo,
             )
         summary = f"mkdir -p {target}" if created else f"mkdir {target}"
-        return ctx.changed(CallResult(changed=True, summary=summary, path=str(target)))
+        return ctx.changed(DirectoryResult(changed=True, summary=summary, path=str(target)))
 
-    return ctx.changed(
-        file_actions.reconcile_metadata(
-            ctx,
-            target,
-            info,
-            mode=mode,
-            owner=owner,
-            group=group,
-            summary=f"chmod {target}",
-            unchanged_summary=f"ensure directory {target}",
-            data={"path": str(target)},
-            sudo=sudo,
-        )
+    outcome = file_actions.reconcile_metadata(
+        ctx,
+        target,
+        info,
+        mode=mode,
+        owner=owner,
+        group=group,
+        summary=f"chmod {target}",
+        unchanged_summary=f"ensure directory {target}",
+        sudo=sudo,
     )
+    return ctx.changed(DirectoryResult(changed=outcome.changed, summary=outcome.summary, path=str(target)))
 
 
-def symlink(target: str | Path, path: str | Path, *, sudo: bool = False) -> CallResult:
+@dataclass(slots=True, kw_only=True)
+class SymlinkResult(CallResult):
+    """Result of ``files.symlink``."""
+
+    path: str = ""
+    target: str = ""
+
+
+def symlink(target: str | Path, path: str | Path, *, sudo: bool = False) -> SymlinkResult:
     """Create a symlink, replacing an existing file or symlink."""
     ctx = current_context()
     require_text(str(target), "symlink target")
@@ -368,10 +391,17 @@ def symlink(target: str | Path, path: str | Path, *, sudo: bool = False) -> Call
     desired = str(expand_path(target, error=TaskFailed))
     info = file_actions.stat(ctx, link, sudo=sudo)
     if info is not None and info.is_symlink and info.link == desired:
-        return ctx.changed(changed=False, summary=f"ensure symlink {link} -> {desired}", path=str(link), target=desired)
+        return ctx.changed(
+            SymlinkResult(
+                changed=False,
+                summary=f"ensure symlink {link} -> {desired}",
+                path=str(link),
+                target=desired,
+            )
+        )
     require_path_kind(link, info, policy=PathPolicy.NOT_DIRECTORY)
 
-    result = CallResult(changed=True, summary=f"symlink {link} -> {desired}", path=str(link), target=desired)
+    result = SymlinkResult(changed=True, summary=f"symlink {link} -> {desired}", path=str(link), target=desired)
     if ctx.dry_run:
         return ctx.changed(result)
     file_actions.require_parent(ctx, link, sudo=sudo)

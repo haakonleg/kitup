@@ -6,6 +6,11 @@ import pytest
 from kitup.errors import TaskFailed
 from kitup.modules import podman
 from kitup.modules.podman.common import CONFIG_HASH_LABEL, config_hash, container_command, option_args
+from kitup.modules.podman.containers import ContainerResult
+from kitup.modules.podman.images import BuildResult, ImageResult, TagResult
+from kitup.modules.podman.quadlet import QuadletResult
+from kitup.modules.podman.registries import LoginResult, LogoutResult, RegistryResult
+from kitup.modules.podman.units import GenerateSystemdResult
 from kitup.registry import Bundle
 
 from .helpers import (
@@ -86,7 +91,7 @@ def test_image_present_scenarios(tmp_path):
         [PODMAN, "image", "exists", IMAGE],
         [PODMAN, "pull", IMAGE],
     ]
-    assert call_data(ctx.changes[0]) == {"image": IMAGE}
+    assert call_data(ctx.changes[0]) == {"image": IMAGE, "source": None}
     assert ctx.changes[0].action == "podman.image"
 
     command = FakeCommandRunner()
@@ -139,7 +144,7 @@ def test_image_absent_scenarios(tmp_path):
         [PODMAN, "rmi", IMAGE],
         [PODMAN, "image", "exists", IMAGE],
     ]
-    assert call_data(ctx.changes[0]) == {"image": IMAGE}
+    assert call_data(ctx.changes[0]) == {"image": IMAGE, "source": None}
     assert ctx.changes[0].action == "podman.image"
 
     command = FakeCommandRunner()
@@ -211,7 +216,7 @@ def test_image_source_scenarios(tmp_path):
         [PODMAN, "rmi", IMAGE],
         [PODMAN, "image", "exists", IMAGE],
     ]
-    assert call_data(ctx.changes[0]) == {"image": IMAGE}
+    assert call_data(ctx.changes[0]) == {"image": IMAGE, "source": None}
     assert ctx.changes[0].action == "podman.image"
 
     command = FakeCommandRunner()
@@ -253,6 +258,8 @@ def test_build_scenarios(tmp_path):
         "image": IMAGE,
         "context": str(build_dir),
     }
+    assert isinstance(ctx.changes[0], BuildResult)
+    assert ctx.changes[0].action == "podman.build"
 
     command = FakeCommandRunner()
     command.responses = [response(0)]
@@ -377,6 +384,8 @@ def test_tag_scenarios(tmp_path):
         "source": IMAGE,
         "targets": ["localhost/one:latest", "localhost/two:latest"],
     }
+    assert isinstance(ctx.changes[0], TagResult)
+    assert ctx.changes[0].action == "podman.tag"
 
     command = FakeCommandRunner()
     command.responses = [
@@ -437,8 +446,9 @@ def test_container_started_scenarios(tmp_path):
     assert [change.summary for change in ctx.changes] == [
         f"create container {CONTAINER}; start container {CONTAINER}",
     ]
+    assert isinstance(ctx.changes[0], ContainerResult)
     assert ctx.changes[0].action == "podman.container"
-    assert call_data(ctx.changes[0])["actions"] == ["create", "start"]
+    assert ctx.changes[0].actions == ["create", "start"]
 
     # Existing stopped container without an image: start it, no drift check.
     command = FakeCommandRunner()
@@ -544,7 +554,7 @@ def test_container_recreate_scenarios(tmp_path):
     assert [change.summary for change in ctx.changes] == [
         f"remove container {CONTAINER}; create container {CONTAINER}; start container {CONTAINER}",
     ]
-    assert call_data(ctx.changes[0])["actions"] == ["remove", "create", "start"]
+    assert ctx.changes[0].actions == ["remove", "create", "start"]
     assert argvs(command)[5] == [
         PODMAN,
         "create",
@@ -724,7 +734,7 @@ def test_container_drift_recreates_on_config_change(tmp_path):
     ]
     ctx = context(tmp_path, command=command)
     podman.container(CONTAINER, image=IMAGE, command=["/init", "serve"])
-    assert call_data(ctx.changes[0])["actions"] == ["remove", "create", "start"]
+    assert ctx.changes[0].actions == ["remove", "create", "start"]
     assert argvs(command)[7] == [
         PODMAN,
         "create",
@@ -752,7 +762,7 @@ def test_container_drift_recreates_on_config_change(tmp_path):
     ]
     ctx = context(tmp_path, command=command)
     podman.container(CONTAINER, state="present", image=IMAGE, options={"env": ["FOO=bar"]})
-    assert call_data(ctx.changes[0])["actions"] == ["remove", "create"]
+    assert ctx.changes[0].actions == ["remove", "create"]
     assert f"--label={CONFIG_HASH_LABEL}={desired_digest(options={'env': ['FOO=bar']})}" in argvs(command)[7]
 
 
@@ -776,7 +786,7 @@ def test_container_drift_recreates_on_image_repoint(tmp_path):
     ]
     ctx = context(tmp_path, command=command)
     podman.container(CONTAINER, image=IMAGE)
-    assert call_data(ctx.changes[0])["actions"] == ["remove", "create", "start"]
+    assert ctx.changes[0].actions == ["remove", "create", "start"]
     assert f"--label={CONFIG_HASH_LABEL}={desired_digest(image_id='sha256:newimageid')}" in argvs(command)[7]
 
 
@@ -809,7 +819,7 @@ def test_container_matching_hash_skips_recreate(tmp_path):
     ]
     ctx = context(tmp_path, command=command)
     podman.container(CONTAINER, image=IMAGE)
-    assert call_data(ctx.changes[0])["actions"] == ["start"]
+    assert ctx.changes[0].actions == ["start"]
     assert argvs(command)[5] == [PODMAN, "start", CONTAINER]
 
 
@@ -832,7 +842,7 @@ def test_container_unmanaged_container_is_adopted(tmp_path):
     ]
     ctx = context(tmp_path, command=command)
     podman.container(CONTAINER, image=IMAGE)
-    assert call_data(ctx.changes[0])["actions"] == ["remove", "create", "start"]
+    assert ctx.changes[0].actions == ["remove", "create", "start"]
     assert any(f"no {CONFIG_HASH_LABEL} label" in note for note in ctx.notes)
     assert f"--label={CONFIG_HASH_LABEL}={desired_digest()}" in argvs(command)[7]
 
@@ -855,7 +865,7 @@ def test_container_recreate_forces_despite_matching_hash(tmp_path):
     ]
     ctx = context(tmp_path, command=command)
     podman.container(CONTAINER, image=IMAGE, recreate=True)
-    assert call_data(ctx.changes[0])["actions"] == ["remove", "create", "start"]
+    assert ctx.changes[0].actions == ["remove", "create", "start"]
     assert all("{{json .Config.Labels}}" not in argv for argv in argvs(command))
 
 
@@ -871,7 +881,7 @@ def test_container_dry_run_reports_drift_without_mutating(tmp_path):
     ]
     ctx = context(tmp_path, dry_run=True, command=command)
     podman.container(CONTAINER, image=IMAGE)
-    assert call_data(ctx.changes[0])["actions"] == ["remove", "create", "start"]
+    assert ctx.changes[0].actions == ["remove", "create", "start"]
     assert argvs(command) == [
         [PODMAN, "container", "exists", CONTAINER],
         [PODMAN, "container", "inspect", "--format", "{{.State.Status}}", CONTAINER],
@@ -933,7 +943,7 @@ def test_container_dry_run_unresolvable_image_degrades_to_note(tmp_path):
     command.responses = [response(0), response(0, "running\n"), missing_image()]
     ctx = context(tmp_path, dry_run=True, command=command)
     podman.container(CONTAINER, image=IMAGE)
-    assert call_data(ctx.changes[0])["actions"] == ["remove", "create", "start"]
+    assert ctx.changes[0].actions == ["remove", "create", "start"]
     assert any("cannot verify drift" in note for note in ctx.notes)
     assert argvs(command) == [
         [PODMAN, "container", "exists", CONTAINER],
@@ -1114,6 +1124,8 @@ def test_registry_write_scenarios(tmp_path):
         "path": str(target),
         "registry": "example",
     }
+    assert isinstance(ctx.changes[0], RegistryResult)
+    assert ctx.changes[0].action == "podman.registry"
 
     target = tmp_path / "example.conf"
     ctx = context(tmp_path, sudo=FakeSudo(is_root=True))
@@ -1180,6 +1192,8 @@ def test_login_scenarios(tmp_path):
         "registry": REGISTRY,
         "username": "kitup",
     }
+    assert isinstance(ctx.changes[0], LoginResult)
+    assert ctx.changes[0].action == "podman.login"
 
     command = FakeCommandRunner()
     command.responses = [response(0, "kitup\n")]
@@ -1223,6 +1237,8 @@ def test_logout_scenarios(tmp_path):
     podman.logout(REGISTRY)
     assert argvs(command)[1] == [PODMAN, "logout", REGISTRY]
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.changes[0], LogoutResult)
+    assert ctx.changes[0].action == "podman.logout"
 
     command = FakeCommandRunner()
     command.responses = [response(1)]
@@ -1244,6 +1260,8 @@ def test_generate_systemd_scenarios(tmp_path):
         "path": str(target),
         "container": CONTAINER,
     }
+    assert isinstance(ctx.changes[0], GenerateSystemdResult)
+    assert ctx.changes[0].action == "podman.generate_systemd"
 
     podman.generate_systemd(CONTAINER, dest=tmp_path)
     assert len(ctx.changes) == 1
@@ -1340,6 +1358,8 @@ def test_quadlet_scenarios(tmp_path):
         "path": str(target),
         "container": CONTAINER,
     }
+    assert isinstance(ctx.changes[0], QuadletResult)
+    assert ctx.changes[0].action == "podman.quadlet"
 
     # A command string is emitted verbatim.
     ctx = context(tmp_path, sudo=FakeSudo(is_root=True))
@@ -1514,4 +1534,32 @@ def test_dry_run_does_not_mutate_containers(tmp_path):
 
     assert argvs(command) == [[PODMAN, "container", "exists", CONTAINER]]
     assert len(ctx.changes) == 1
-    assert call_data(ctx.changes[0])["actions"] == ["create", "start"]
+    assert ctx.changes[0].actions == ["create", "start"]
+
+
+def test_image_results_have_a_typed_schema_across_branches(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(1), response(0)]
+    context(tmp_path, command=command)
+    pulled = podman.image(IMAGE)
+
+    command = FakeCommandRunner()
+    command.responses = [response(0)]
+    context(tmp_path, command=command)
+    kept = podman.image(IMAGE)
+
+    command = FakeCommandRunner()
+    command.responses = [response(0), response(0), response(1)]
+    context(tmp_path, command=command)
+    removed = podman.image(IMAGE, state="absent")
+
+    command = FakeCommandRunner()
+    command.responses = [response(1)]
+    context(tmp_path, command=command)
+    already_absent = podman.image(IMAGE, state="absent")
+
+    assert pulled.source is None
+    assert removed.source is None
+    for result in (pulled, kept, removed, already_absent):
+        assert isinstance(result, ImageResult)
+        assert result.action == "podman.image"

@@ -86,6 +86,7 @@ def test_present_adds_a_missing_dependency_and_is_idempotent(tmp_path):
         [UV, "lock", "--project", str(project), "--check"],
     ]
     assert 'dependencies = ["requests>=2"]' in pyproject.read_text()
+    assert isinstance(result, uv.DependenciesResult)
     assert result.action == "uv.dependencies"
     assert result.changed is True
     assert result.summary == f"+requests>=2; sync {project}"
@@ -93,6 +94,7 @@ def test_present_adds_a_missing_dependency_and_is_idempotent(tmp_path):
         "dependencies": ["requests>=2"],
         "project": str(project),
         "added": ["requests>=2"],
+        "removed": [],
     }
 
     # once the project is in sync the same request is a no-op
@@ -112,6 +114,7 @@ def test_present_adds_a_missing_dependency_and_is_idempotent(tmp_path):
         "dependencies": ["requests>=2"],
         "project": str(project),
         "added": [],
+        "removed": [],
     }
 
 
@@ -260,6 +263,7 @@ def test_absent_reconciliation_scenarios(tmp_path):
     assert call_data(result) == {
         "dependencies": ["requests==2.32"],
         "project": str(project),
+        "added": [],
         "removed": ["requests>=2"],
     }
 
@@ -277,6 +281,7 @@ def test_absent_reconciliation_scenarios(tmp_path):
     assert call_data(result) == {
         "dependencies": ["requests"],
         "project": str(clean),
+        "added": [],
         "removed": [],
     }
 
@@ -646,10 +651,11 @@ def test_tools_install_scenarios(tmp_path):
     result = uv.tools(["ruff"])
 
     assert argvs(command) == [[UV, "tool", "dir"], [UV, "tool", "install", "ruff"]]
+    assert isinstance(result, uv.ToolsResult)
     assert result.action == "uv.tools"
     assert result.changed is True
     assert result.summary == "+ruff"
-    assert call_data(result) == {"tools": ["ruff"], "added": ["ruff"]}
+    assert call_data(result) == {"tools": ["ruff"], "added": ["ruff"], "removed": []}
 
     # python and extra args are forwarded to the install
     extra_dir = tmp_path / "extra-tools"
@@ -689,7 +695,7 @@ def test_tools_present_is_idempotent_for_matching_receipts(tmp_path):
     assert argvs(command) == [[UV, "tool", "dir"]]
     assert result.changed is False
     assert result.summary == "ensure tools are present: ruff"
-    assert call_data(result) == {"tools": ["ruff"], "added": []}
+    assert call_data(result) == {"tools": ["ruff"], "added": [], "removed": []}
 
     # the receipt normalizes "@1.0" to specifier "==1.0"; spacing is tolerated
     spaced_dir = tmp_path / "spaced-tools"
@@ -919,7 +925,7 @@ def test_tools_dry_run_scenarios(tmp_path):
     ]
     assert result.changed is True
     assert result.summary == "+ruff"
-    assert call_data(result) == {"tools": ["ruff"], "added": ["ruff"]}
+    assert call_data(result) == {"tools": ["ruff"], "added": ["ruff"], "removed": []}
 
     # a failed outdated probe falls back to treating the tool as updatable
     fallback_dir = tmp_path / "fallback-tools"
@@ -969,7 +975,7 @@ def test_tools_absent_scenarios(tmp_path):
     assert argvs(command) == [[UV, "tool", "dir"], [UV, "tool", "uninstall", "ruff"]]
     assert result.changed is True
     assert result.summary == "-ruff"
-    assert call_data(result) == {"tools": ["ruff"], "removed": ["ruff"]}
+    assert call_data(result) == {"tools": ["ruff"], "added": [], "removed": ["ruff"]}
 
     # removing a tool that is not installed is a no-op
     empty_dir = tmp_path / "empty-tools"
@@ -982,7 +988,7 @@ def test_tools_absent_scenarios(tmp_path):
     assert argvs(command) == [[UV, "tool", "dir"]]
     assert result.changed is False
     assert result.summary == "ensure tools are absent: ruff"
-    assert call_data(result) == {"tools": ["ruff"], "removed": []}
+    assert call_data(result) == {"tools": ["ruff"], "added": [], "removed": []}
 
 
 def test_tools_receipt_scenarios(tmp_path):
@@ -1075,6 +1081,7 @@ def test_config_set_and_absent_are_idempotent(tmp_path):
     result = uv.config("index-url", "https://pypi.example.com/simple", path=path)
 
     assert path.read_text() == 'index-url = "https://pypi.example.com/simple"\nkeep = 1\n'
+    assert isinstance(result, uv.ConfigResult)
     assert result.action == "uv.config"
     assert result.changed is True
     assert result.summary == f"set index-url in {path}"
@@ -1154,7 +1161,7 @@ def test_config_pyproject_path_and_project_scope(tmp_path):
     result = uv.config("python-downloads", "manual", path=path)
 
     assert path.read_text() == '[project]\nname = "demo"\n[tool.uv]\npython-downloads = "manual"\n'
-    assert result["table"] == "tool.uv"
+    assert result.table == "tool.uv"
     assert result.summary == f"set python-downloads in [tool.uv] of {path}"
 
     # project scope edits the project's pyproject.toml
@@ -1164,8 +1171,8 @@ def test_config_pyproject_path_and_project_scope(tmp_path):
 
     result = uv.config("native-tls", value=True, scope="project", project=project)
 
-    assert result["path"] == str(project / "pyproject.toml")
-    assert result["table"] == "tool.uv"
+    assert result.path == str(project / "pyproject.toml")
+    assert result.table == "tool.uv"
     assert "[tool.uv]\nnative-tls = true\n" in (project / "pyproject.toml").read_text()
 
 
@@ -1178,7 +1185,7 @@ def test_config_user_scope_and_guards(tmp_path, monkeypatch):
 
     target = tmp_path / "xdg" / "uv" / "uv.toml"
     assert target.read_text() == "native-tls = true\n"
-    assert result["path"] == str(target)
+    assert result.path == str(target)
 
     # user scope cannot run as root
     local_sudo_context(tmp_path)  # is_root=True
@@ -1205,7 +1212,7 @@ def test_config_scope_system_defaults_to_sudo(tmp_path, monkeypatch):
 
     try:
         result = uv.config("index-url", "https://pypi.example.com/simple", scope="system")
-        assert result["path"] == str(target)
+        assert result.path == str(target)
         assert target.read_text() == 'index-url = "https://pypi.example.com/simple"\n'
         assert ctx.sudo.refresh_count > 0
     finally:
@@ -1277,3 +1284,70 @@ def test_convergence_probe_operational_error_raises(tmp_path):
 
     with pytest.raises(TaskFailed, match="could not check project state"):
         uv.dependencies(["requests"], project=project)
+
+
+def test_dependencies_and_tools_results_have_a_typed_schema_across_branches(tmp_path):
+    project = tmp_path / "proj"
+    write_pyproject(project)
+    command = FakeCommandRunner()
+    command.responses = [response(0), *post_sync_ok()]
+    make_context(tmp_path, command=command)
+    added = uv.dependencies(["requests>=2"], project=project)
+
+    command = FakeCommandRunner()
+    command.responses = [response(0), response(0)]
+    make_context(tmp_path, command=command)
+    kept = uv.dependencies(["requests>=2"], project=project)
+
+    command = FakeCommandRunner()
+    command.responses = [response(0), *post_sync_ok()]
+    make_context(tmp_path, command=command)
+    removed = uv.dependencies(["requests>=2"], project=project, state="absent")
+
+    command = FakeCommandRunner()
+    command.responses = [response(0), response(0)]
+    make_context(tmp_path, command=command)
+    already_absent = uv.dependencies(["requests>=2"], project=project, state="absent")
+
+    assert added.removed == []
+    assert removed.added == []
+    for result in (added, kept, removed, already_absent):
+        assert isinstance(result, uv.DependenciesResult)
+        assert result.action == "uv.dependencies"
+
+    tools_dir = tmp_path / "tools"
+
+    def install(argv):
+        make_receipt(tools_dir, "ruff")
+        return completed(argv, 0)
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, stdout=str(tools_dir)), install]
+    make_context(tmp_path, command=command)
+    installed_tool = uv.tools(["ruff"])
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, stdout=str(tools_dir))]
+    make_context(tmp_path, command=command)
+    kept_tool = uv.tools(["ruff"])
+
+    def uninstall(argv):
+        shutil.rmtree(tools_dir / "ruff")
+        return completed(argv, 0)
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, stdout=str(tools_dir)), uninstall]
+    make_context(tmp_path, command=command)
+    removed_tool = uv.tools(["ruff"], state="absent")
+
+    empty_dir = tmp_path / "empty-tools"
+    command = FakeCommandRunner()
+    command.responses = [response(0, stdout=str(empty_dir))]
+    make_context(tmp_path, command=command)
+    absent_tool = uv.tools(["ruff"], state="absent")
+
+    assert installed_tool.removed == []
+    assert removed_tool.added == []
+    for result in (installed_tool, kept_tool, removed_tool, absent_tool):
+        assert isinstance(result, uv.ToolsResult)
+        assert result.action == "uv.tools"

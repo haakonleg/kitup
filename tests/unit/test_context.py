@@ -12,7 +12,7 @@ from kitup.errors import SkipTask, TaskFailed, VarsError
 from kitup.modules import files
 from kitup.project import Project
 from kitup.registry import Bundle, side_effect
-from kitup.results import CallResult, Status, TaskResult
+from kitup.results import CallResult, Status, TaskResult, UntypedCallResult
 from kitup.variables import Vars
 
 from .helpers import FakeCommandRunner, FakeSudo, add_task, make_context, response
@@ -48,7 +48,7 @@ def test_ambient_proxies_resolve_the_current_context(tmp_path):
 
 def test_changed_records_calls_notes_task_scope_and_action_inference(tmp_path):
     context = make_context(tmp_path)
-    result = CallResult(action="test.task", changed=True, summary="+git", added=["git"])
+    result = UntypedCallResult(action="test.task", changed=True, summary="+git", data={"added": ["git"]})
 
     assert context.changed(result) is result
     context.note("note")
@@ -64,14 +64,14 @@ def test_changed_records_calls_notes_task_scope_and_action_inference(tmp_path):
     assert context.notes == []
     assert context.warnings == []
 
-    assert context.changed(summary="+pkg").action == "task._noop"
+    assert context.changed(CallResult(changed=True, summary="+pkg")).action == "task._noop"
 
-    no_change = context.changed(changed=False, summary="ensure pkg", package="pkg")
+    no_change = context.changed(UntypedCallResult(changed=False, summary="ensure pkg", data={"package": "pkg"}))
     assert no_change.changed is False
     assert context.calls[-1] is no_change
     assert no_change not in context.changes
 
-    explicit = CallResult(action="test.method", changed=True, summary="+pkg", package="pkg")
+    explicit = UntypedCallResult(action="test.method", changed=True, summary="+pkg", data={"package": "pkg"})
     assert context.changed(explicit).action == "test.method"
 
     empty = CallResult(changed=True, summary="+pkg")
@@ -493,7 +493,7 @@ def test_side_effect_registration_queues_into_bundle_state(tmp_path):
 def test_finish_run_clears_task_scoped_state(tmp_path):
     context = make_context(tmp_path)
     context.begin_task(task_for())
-    context.changed(summary="+x")
+    context.changed(CallResult(changed=True, summary="+x"))
     context.finish_run()
 
     assert context.calls == []

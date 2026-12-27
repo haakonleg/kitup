@@ -1,8 +1,9 @@
 """Linux sysctl parameter management."""
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 from ..context import TaskContext, current_context
 from ..errors import TaskFailed
@@ -15,6 +16,16 @@ from ..utils.validation import State, require_state, require_text
 module("sysctl", "Kernel parameters at runtime and in sysctl files.")
 
 
+@dataclass(slots=True, kw_only=True)
+class KeyResult(CallResult):
+    """Result of ``sysctl.key``."""
+
+    key: str = ""
+    value: str | None = None
+    runtime: bool = False
+    path: str | None = None
+
+
 _KEY_PATTERN: Final = r"[A-Za-z0-9_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*"
 
 
@@ -24,7 +35,7 @@ def key(
     *,
     state: State = "present",
     file: str | Path | None = None,
-) -> CallResult:
+) -> KeyResult:
     """Set a sysctl key at runtime and optionally persist it in a file.
 
     ``file=None`` changes only the runtime value. When ``file`` is an absolute
@@ -63,18 +74,14 @@ def key(
         summaries.append(file_call.summary)
     if runtime_changed:
         summaries.append(f"set {key_name}={desired}")
-    data: dict[str, Any] = {
-        "key": key_name,
-        "value": desired,
-        "runtime": runtime_changed,
-    }
-    if target is not None:
-        data["path"] = str(target)
     changed = runtime_changed or (file_call is not None and file_call.changed)
-    result = CallResult(
+    result = KeyResult(
         changed=changed,
         summary="; ".join(summaries) if summaries else f"ensure {key_name}={desired}",
-        **data,
+        key=key_name,
+        value=desired,
+        runtime=runtime_changed,
+        path=None if target is None else str(target),
     )
     return ctx.changed(result)
 
@@ -128,7 +135,7 @@ def _normalize_ws(value: str) -> str:
     return " ".join(value.split())
 
 
-def _write_entry(ctx: TaskContext, target: Path, name: str, desired: str) -> CallResult:
+def _write_entry(ctx: TaskContext, target: Path, name: str, desired: str) -> file_actions.ApplyOutcome:
     pattern = ini.option_re(name)
     snapshot = file_actions.read_snapshot(ctx, target, sudo=True)
     text = snapshot.text(target)
@@ -136,7 +143,7 @@ def _write_entry(ctx: TaskContext, target: Path, name: str, desired: str) -> Cal
     matches = [line for line in lines if pattern.match(line) is not None]
     if len(matches) == 1 and _entry_value(matches[0]) == _normalize_ws(desired):
         # Keep the existing line, including its spacing and position.
-        return CallResult(changed=False, summary=f"ensure {name} in {target}", path=str(target), key=name)
+        return file_actions.ApplyOutcome(changed=False, summary=f"ensure {name} in {target}")
     remaining = [line for line in lines if pattern.match(line) is None]
     if remaining and not remaining[-1].endswith("\n"):
         remaining[-1] += "\n"
@@ -148,7 +155,6 @@ def _write_entry(ctx: TaskContext, target: Path, name: str, desired: str) -> Cal
         snapshot=snapshot,
         summary=f"set {name} in {target}",
         unchanged_summary=f"ensure {name} in {target}",
-        data={"path": str(target), "key": name},
         sudo=True,
     )
 
@@ -160,21 +166,21 @@ def _entry_value(line: str) -> str:
     return _normalize_ws(parsed[1])
 
 
-def _remove_entry(ctx: TaskContext, target: Path, name: str) -> CallResult:
+def _remove_entry(ctx: TaskContext, target: Path, name: str) -> KeyResult:
     pattern = ini.option_re(name)
     snapshot = file_actions.read_snapshot(ctx, target, sudo=True)
     if snapshot.info is None:
         # Ensure-absent must not create a missing file.
-        return CallResult(changed=False, summary=f"ensure {name} is absent from {target}", path=str(target), key=name)
+        return KeyResult(changed=False, summary=f"ensure {name} is absent from {target}", key=name, path=str(target))
     text = snapshot.text(target)
     new_text = "".join(line for line in text.splitlines(keepends=True) if pattern.match(line) is None)
-    return file_actions.apply_text(
+    applied = file_actions.apply_text(
         ctx,
         target,
         new_text,
         snapshot=snapshot,
         summary=f"remove {name} from {target}",
         unchanged_summary=f"ensure {name} is absent from {target}",
-        data={"path": str(target), "key": name},
         sudo=True,
     )
+    return KeyResult(changed=applied.changed, summary=applied.summary, key=name, path=str(target))

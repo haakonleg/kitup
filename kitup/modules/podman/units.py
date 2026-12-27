@@ -1,6 +1,7 @@
 """Generate systemd units for Podman containers."""
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...context import current_context
@@ -26,6 +27,14 @@ from .common import (
 )
 
 
+@dataclass(slots=True, kw_only=True)
+class GenerateSystemdResult(CallResult):
+    """Result of ``podman.generate_systemd``."""
+
+    path: str = ""
+    container: str = ""
+
+
 def generate_systemd(
     name: str,
     *,
@@ -43,7 +52,7 @@ def generate_systemd(
     requires: str | Iterable[str] = (),
     after: str | Iterable[str] = (),
     mode: int | str | None = 0o644,
-) -> CallResult:
+) -> GenerateSystemdResult:
     """Generate a systemd unit for a container.
 
     ``podman generate systemd`` is deprecated upstream in favor of Quadlet.
@@ -116,17 +125,17 @@ def generate_systemd(
         raise TaskFailed(f"podman generated an empty systemd unit for {name}")
 
     target = destination / filename
+    outcome = file_actions.apply_bytes(
+        ctx,
+        target,
+        result.stdout.encode(),
+        mode=mode,
+        owner=None,
+        group=None,
+        summary=f"write systemd unit for {name} to {target}",
+        unchanged_summary=f"ensure systemd unit for {name} in {target}",
+        sudo=sudo,
+    )
     return ctx.changed(
-        file_actions.apply_bytes(
-            ctx,
-            target,
-            result.stdout.encode(),
-            mode=mode,
-            owner=None,
-            group=None,
-            summary=f"write systemd unit for {name} to {target}",
-            unchanged_summary=f"ensure systemd unit for {name} in {target}",
-            data={"path": str(target), "container": name},
-            sudo=sudo,
-        )
+        GenerateSystemdResult(changed=outcome.changed, summary=outcome.summary, path=str(target), container=name)
     )

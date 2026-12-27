@@ -175,7 +175,7 @@ def test_pip_and_uv_paths_expand_home(tmp_path, home, monkeypatch):
         ["requests"],
         venv="~/venv",
     )
-    assert venv_result["venv"] == str(home / "venv")
+    assert venv_result.venv == str(home / "venv")
 
     context(tmp_path)
     pip.config("index-url", "https://example.test/simple", path="~/pip.conf", sudo=False)
@@ -196,7 +196,7 @@ def test_pip_and_uv_paths_expand_home(tmp_path, home, monkeypatch):
     context(tmp_path)
 
     absent = uv.dependencies(["requests"], project="~/project", state="absent")
-    assert absent["project"] == str(home / "project")
+    assert absent.project == str(home / "project")
 
     uv.config("index-url", "https://example.test/simple", scope="project", project="~/project")
     assert 'index-url = "https://example.test/simple"' in (home / "project" / "pyproject.toml").read_text(

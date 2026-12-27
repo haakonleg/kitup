@@ -1,8 +1,9 @@
 """Git repository checkout management."""
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 from ..context import TaskContext, current_context
 from ..errors import TaskFailed
@@ -14,6 +15,18 @@ from ..utils.paths import expand_path
 from ..utils.validation import require_bool, require_path, require_success, require_text
 
 module("git", "Repository clones and checkouts.")
+
+
+@dataclass(slots=True, kw_only=True)
+class RepoResult(CallResult):
+    """Result of ``git.repo``."""
+
+    repo: str = ""
+    dest: str = ""
+    version: str = ""
+    previous_url: str | None = None
+    before: str | None = None
+    after: str | None = None
 
 
 _SHA: Final = re.compile(r"[0-9a-f]{40}")
@@ -29,7 +42,7 @@ def repo(
     depth: int | None = None,
     update: bool = True,
     force: bool = False,
-) -> CallResult:
+) -> RepoResult:
     """Ensure a git repository is checked out at ``dest``.
 
     A missing or empty ``dest`` is cloned. An existing repository is
@@ -65,7 +78,7 @@ def repo(
 
 def _clone(
     ctx: TaskContext, git: str, url: str, path: Path, *, version: str, single_branch: bool, depth: int | None
-) -> CallResult:
+) -> RepoResult:
     command = [git, "clone"]
     if depth is not None:
         command.append(f"--depth={depth}")
@@ -75,7 +88,13 @@ def _clone(
     if version != "HEAD" and sha is None:
         command.append(f"--branch={version}")
     command.extend([url, str(path)])
-    result = CallResult(changed=True, summary=f"clone {url} into {path}", repo=url, dest=str(path), version=version)
+    result = RepoResult(
+        changed=True,
+        summary=f"clone {url} into {path}",
+        repo=url,
+        dest=str(path),
+        version=version,
+    )
     if ctx.dry_run:
         return result
     ctx.run(*command, env=_GIT_ENV)
@@ -86,30 +105,32 @@ def _clone(
 
 def _reconcile(
     ctx: TaskContext, git: str, url: str, path: Path, *, version: str, update: bool, force: bool
-) -> CallResult:
+) -> RepoResult:
     dest = str(path)
     current_url = _remote_url(ctx, git, dest)
     url_changed = current_url != url
-    data: dict[str, Any] = {
-        "repo": url,
-        "dest": dest,
-        "version": version,
-    }
+    previous_url = current_url if url_changed else None
     summaries: list[str] = []
     if url_changed:
-        data["previous_url"] = current_url
         summaries.append(f"set remote URL of {dest} to {url}")
         if not ctx.dry_run:
             verb = "set-url" if current_url is not None else "add"
             ctx.run(git, "-C", dest, "remote", verb, "origin", url)
 
     if not update and not url_changed:
-        return CallResult(changed=False, summary=f"ensure {dest} at {version}", **data)
+        return RepoResult(changed=False, summary=f"ensure {dest} at {version}", repo=url, dest=dest, version=version)
 
     if url_changed and ctx.dry_run:
         # The new URL is not applied in dry-run, so fetching would contact the
         # old remote and resolve the version against the wrong refs.
-        return CallResult(changed=True, summary="; ".join(summaries), **data)
+        return RepoResult(
+            changed=True,
+            summary="; ".join(summaries),
+            repo=url,
+            dest=dest,
+            version=version,
+            previous_url=previous_url,
+        )
 
     if ctx.dry_run:
         # Fetching would update remote-tracking refs and FETCH_HEAD, so a dry
@@ -121,25 +142,44 @@ def _reconcile(
         desired = _resolve_version(ctx, git, dest, version)
     current = _head(ctx, git, dest)
     if current == desired:
-        data["before"] = current
-        data["after"] = desired
-        return CallResult(
+        return RepoResult(
             changed=bool(summaries),
             summary="; ".join(summaries) if summaries else f"ensure {dest} at {version}",
-            **data,
+            repo=url,
+            dest=dest,
+            version=version,
+            previous_url=previous_url,
+            before=current,
+            after=desired,
         )
     if not force and _is_dirty(ctx, git, dest):
         raise TaskFailed(f"local changes in {dest}; use force=True to discard them")
     summaries.append(f"update {dest} {current[:12]}..{desired[:12]}")
-    data["before"] = current
-    data["after"] = desired
     if ctx.dry_run:
-        return CallResult(changed=True, summary="; ".join(summaries), **data)
+        return RepoResult(
+            changed=True,
+            summary="; ".join(summaries),
+            repo=url,
+            dest=dest,
+            version=version,
+            previous_url=previous_url,
+            before=current,
+            after=desired,
+        )
     ctx.run(git, "-C", dest, "checkout", "--force", version)
     ctx.run(git, "-C", dest, "reset", "--hard", desired)
     if _head(ctx, git, dest) != desired:
         raise TaskFailed(f"could not update {dest} to {desired}")
-    return CallResult(changed=True, summary="; ".join(summaries), **data)
+    return RepoResult(
+        changed=True,
+        summary="; ".join(summaries),
+        repo=url,
+        dest=dest,
+        version=version,
+        previous_url=previous_url,
+        before=current,
+        after=desired,
+    )
 
 
 def _is_repo(ctx: TaskContext, git: str, path: Path) -> bool:

@@ -148,6 +148,17 @@ def _decoder_for(response: Any) -> _Decoder | None:
     raise TaskFailed(f"unsupported content encoding: {encoding}")
 
 
+@dataclass(slots=True, kw_only=True)
+class ToFileResult(CallResult):
+    """Result of ``download.to_file``."""
+
+    url: str = ""
+    dest: str = ""
+    checksum_dest: str | None = None
+    duration: float = 0.0
+    size: int = 0
+
+
 def to_file(
     url: str,
     dest: str | Path,
@@ -158,7 +169,7 @@ def to_file(
     timeout: float = 30,
     validate_certs: bool = True,
     mode: int | str | None = None,
-) -> CallResult:
+) -> ToFileResult:
     """Download ``url`` to ``dest``, replacing it only when needed.
 
     ``dest`` may be an existing directory or end with ``/``, in which case the
@@ -195,10 +206,12 @@ def to_file(
 
     if ctx.dry_run:
         return ctx.changed(
-            CallResult(
+            ToFileResult(
                 changed=True,
                 summary=f"download {display} -> {target}",
-                **_download_data(display, target, checksum_dest=None, duration=0.0, size=_file_size(target)),
+                url=display,
+                dest=str(target),
+                size=_file_size(target),
             )
         )
 
@@ -233,10 +246,14 @@ def to_file(
                     size=size,
                 )
             )
-        result = CallResult(
+        result = ToFileResult(
             changed=True,
             summary=f"download {display} -> {target}",
-            **_download_data(display, target, checksum_dest=checksum_dest, duration=duration, size=size),
+            url=display,
+            dest=str(target),
+            checksum_dest=f"sha256:{checksum_dest}",
+            duration=duration,
+            size=size,
         )
         try:
             replace_path(temporary, target, mode=mode)
@@ -500,8 +517,8 @@ def _reconcile_metadata(
     duration: float = 0.0,
     size: int | None = None,
     unchanged_summary: str | None = None,
-) -> CallResult:
-    return file_actions.reconcile_metadata(
+) -> ToFileResult:
+    outcome = file_actions.reconcile_metadata(
         ctx,
         target,
         info,
@@ -510,27 +527,17 @@ def _reconcile_metadata(
         group=None,
         summary=f"update metadata for {target}",
         unchanged_summary=unchanged_summary or f"ensure metadata for {target}",
-        data=_download_data(
-            display,
-            target,
-            checksum_dest=checksum_dest,
-            duration=duration,
-            size=_file_size(target) if size is None else size,
-        ),
         sudo=False,
     )
-
-
-def _download_data(
-    display: str, target: Path, *, checksum_dest: str | None, duration: float, size: int
-) -> dict[str, Any]:
-    return {
-        "url": display,
-        "dest": str(target),
-        "checksum_dest": None if checksum_dest is None else f"sha256:{checksum_dest}",
-        "duration": duration,
-        "size": size,
-    }
+    return ToFileResult(
+        changed=outcome.changed,
+        summary=outcome.summary,
+        url=display,
+        dest=str(target),
+        checksum_dest=None if checksum_dest is None else f"sha256:{checksum_dest}",
+        duration=duration,
+        size=_file_size(target) if size is None else size,
+    )
 
 
 def _file_size(path: Path) -> int:

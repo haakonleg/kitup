@@ -1,6 +1,7 @@
 """Idempotent line editing for managed text files."""
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...context import current_context
@@ -11,9 +12,16 @@ from ...utils.paths import expand_path
 from ...utils.validation import State, require_bool, require_path, require_regex, require_single_line, require_state
 
 
+@dataclass(slots=True, kw_only=True)
+class LineResult(CallResult):
+    """Result of ``files.line``."""
+
+    path: str = ""
+
+
 def line(
     path: str | Path, line: str, *, match: str | None = None, state: State = "present", sudo: bool = False
-) -> CallResult:
+) -> LineResult:
     """Add, replace, or remove a line selected by an exact value or regex."""
     ctx = current_context()
     require_state(state, "line")
@@ -48,22 +56,14 @@ def line(
         unchanged_summary = f"ensure line is absent from {target}"
         if snapshot.info is None:
             # Ensure-absent must not create a missing file.
-            return ctx.changed(changed=False, summary=unchanged_summary, path=str(target))
+            return ctx.changed(LineResult(changed=False, summary=unchanged_summary, path=str(target)))
         new_lines = [existing for existing in lines if not _line_matches(existing, line, pattern)]
 
     new_text = "".join(new_lines)
-    return ctx.changed(
-        file_actions.apply_text(
-            ctx,
-            target,
-            new_text,
-            snapshot=snapshot,
-            summary=summary,
-            unchanged_summary=unchanged_summary,
-            data={"path": str(target)},
-            sudo=sudo,
-        )
+    outcome = file_actions.apply_text(
+        ctx, target, new_text, snapshot=snapshot, summary=summary, unchanged_summary=unchanged_summary, sudo=sudo
     )
+    return ctx.changed(LineResult(changed=outcome.changed, summary=outcome.summary, path=str(target)))
 
 
 def _matching_line(lines: list[str], desired: str, match: re.Pattern[str] | None) -> int | None:

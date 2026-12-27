@@ -25,8 +25,8 @@ Ensure packages or groups are present or absent.
 
 ### Result fields
 
-- `added` — package names installed (present results).
-- `removed` — package names removed (absent results).
+- `added` — packages installed; empty for absent calls.
+- `removed` — packages removed; empty for present calls.
 - `groups` — affected group names.
 - `packages` — affected package names.
 

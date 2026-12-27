@@ -13,7 +13,7 @@ import zipfile
 import zlib
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, closing, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import IO, Any, Final, Literal
 
@@ -80,6 +80,16 @@ class _Member:
     link: str | None = None
 
 
+@dataclass(slots=True, kw_only=True)
+class ArchiveResult(CallResult):
+    """Result of ``decompress.archive``."""
+
+    src: str = ""
+    dest: str = ""
+    files: list[str] = field(default_factory=list)
+    size: int = 0
+
+
 def archive(
     src: str | Path,
     dest: str | Path,
@@ -89,7 +99,7 @@ def archive(
     include: str | Iterable[str] | None = None,
     exclude: str | Iterable[str] | None = None,
     mode: int | str | None = None,
-) -> CallResult:
+) -> ArchiveResult:
     """Extract a tar or zip archive into ``dest``, replacing only differences.
 
     ``src`` resolves like :func:`kitup.modules.files.copy`. Absolute paths are
@@ -122,7 +132,13 @@ def archive(
             marker = target / marker
         if file_actions.stat_local(marker) is not None:
             return ctx.changed(
-                _archive_result(source, target, source_label, changes=0, files=[], size=_directory_size(target))
+                ArchiveResult(
+                    changed=False,
+                    summary=f"ensure {target} from {source_label}",
+                    src=str(source),
+                    dest=str(target),
+                    size=_directory_size(target),
+                )
             )
 
     with closing(_open_archive(source)) as opened:
@@ -138,12 +154,32 @@ def archive(
             mode=mode,
         )
 
+    summary = (
+        f"extract {changed} paths from {source_label} -> {target}"
+        if changed
+        else f"ensure {target} from {source_label}"
+    )
     return ctx.changed(
-        _archive_result(source, target, source_label, changes=changed, files=files, size=_directory_size(target))
+        ArchiveResult(
+            changed=bool(changed),
+            summary=summary,
+            src=str(source),
+            dest=str(target),
+            files=files,
+            size=_directory_size(target),
+        )
     )
 
 
-def file(src: str | Path, dest: str | Path, *, mode: int | str | None = None) -> CallResult:
+@dataclass(slots=True, kw_only=True)
+class FileResult(CallResult):
+    """Result of ``decompress.file``."""
+
+    dest: str = ""
+    src: str = ""
+
+
+def file(src: str | Path, dest: str | Path, *, mode: int | str | None = None) -> FileResult:
     """Decompress a single-file compression format into ``dest``.
 
     Supported formats are gzip, bzip2, xz, and zstd, detected from the file
@@ -192,25 +228,7 @@ def file(src: str | Path, dest: str | Path, *, mode: int | str | None = None) ->
                 _install_temp(temporary, target, mode=mode, default_mode=0o644)
                 changed = True
     summary = f"decompress {source_label} -> {target}" if changed else f"ensure {target} from {source_label}"
-    return ctx.changed(CallResult(changed=changed, summary=summary, dest=str(target), src=str(source)))
-
-
-def _archive_result(
-    source: Path, target: Path, source_label: str, *, changes: int, files: list[str], size: int
-) -> CallResult:
-    summary = (
-        f"extract {changes} paths from {source_label} -> {target}"
-        if changes
-        else f"ensure {target} from {source_label}"
-    )
-    return CallResult(
-        changed=bool(changes),
-        summary=summary,
-        src=str(source),
-        dest=str(target),
-        files=files,
-        size=size,
-    )
+    return ctx.changed(FileResult(changed=changed, summary=summary, dest=str(target), src=str(source)))
 
 
 def _reconcile(

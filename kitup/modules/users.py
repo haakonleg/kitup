@@ -4,7 +4,7 @@ import grp
 import pwd
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
@@ -24,6 +24,29 @@ from ..utils.validation import (
 )
 
 module("users", "Local users, groups, and group membership.")
+
+
+@dataclass(slots=True, kw_only=True)
+class UserResult(CallResult):
+    """Result of ``users.user``."""
+
+    user: str = ""
+    changed_attributes: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True, kw_only=True)
+class GroupResult(CallResult):
+    """Result of ``users.group``."""
+
+    group: str = ""
+
+
+@dataclass(slots=True, kw_only=True)
+class MembershipResult(CallResult):
+    """Result of ``users.membership``."""
+
+    user: str = ""
+    group: str = ""
 
 
 _NAME_PATTERN: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*\$?")
@@ -59,7 +82,7 @@ def user(
     create: bool = True,
     create_home: bool = True,
     password: str | None = None,
-) -> CallResult:
+) -> UserResult:
     """Ensure a local user account exists with the requested attributes.
 
     ``state="absent"`` removes the account but leaves the home directory.
@@ -87,8 +110,8 @@ def user(
     current = _probe_user(name)
     if state == "absent":
         if current is None:
-            return ctx.changed(changed=False, summary=f"ensure user {name} is absent", user=name)
-        call = CallResult(changed=True, summary=f"remove user {name}", user=name)
+            return ctx.changed(UserResult(changed=False, summary=f"ensure user {name} is absent", user=name))
+        call = UserResult(changed=True, summary=f"remove user {name}", user=name)
         if ctx.dry_run:
             return ctx.changed(call)
         ctx.run("userdel", name, sudo=True)
@@ -128,7 +151,7 @@ def user(
     )
 
 
-def group(name: str, *, state: State = "present", gid: int | None = None) -> CallResult:
+def group(name: str, *, state: State = "present", gid: int | None = None) -> GroupResult:
     """Ensure a local group exists or is absent."""
     ctx = current_context()
     require_state(state, "group")
@@ -139,8 +162,8 @@ def group(name: str, *, state: State = "present", gid: int | None = None) -> Cal
     current = _probe_group(name)
     if state == "absent":
         if current is None:
-            return ctx.changed(changed=False, summary=f"ensure group {name} is absent", group=name)
-        call = CallResult(changed=True, summary=f"remove group {name}", group=name)
+            return ctx.changed(GroupResult(changed=False, summary=f"ensure group {name} is absent", group=name))
+        call = GroupResult(changed=True, summary=f"remove group {name}", group=name)
         if ctx.dry_run:
             return ctx.changed(call)
         ctx.run("groupdel", name, sudo=True)
@@ -153,7 +176,7 @@ def group(name: str, *, state: State = "present", gid: int | None = None) -> Cal
         if gid is not None:
             command.extend(["-g", str(gid)])
         command.append(name)
-        call = CallResult(changed=True, summary=f"create group {name}", group=name)
+        call = GroupResult(changed=True, summary=f"create group {name}", group=name)
         if ctx.dry_run:
             return ctx.changed(call)
         ctx.run(*command, sudo=True)
@@ -166,10 +189,10 @@ def group(name: str, *, state: State = "present", gid: int | None = None) -> Cal
 
     if gid is not None and gid != current.gid:
         raise TaskFailed(f"changing an existing GID is not supported: {name} has GID {current.gid}, requested {gid}")
-    return ctx.changed(changed=False, summary=f"ensure group {name}", group=name)
+    return ctx.changed(GroupResult(changed=False, summary=f"ensure group {name}", group=name))
 
 
-def membership(user: str, group: str, *, state: State = "present") -> CallResult:
+def membership(user: str, group: str, *, state: State = "present") -> MembershipResult:
     """Ensure a user is a supplementary member of a group."""
     ctx = current_context()
     require_state(state, "group membership")
@@ -185,14 +208,18 @@ def membership(user: str, group: str, *, state: State = "present") -> CallResult
 
     if account.gid == target.gid:
         if state == "present":
-            return ctx.changed(changed=False, summary=f"ensure {user} is in group {group}", user=user, group=group)
+            return ctx.changed(
+                MembershipResult(changed=False, summary=f"ensure {user} is in group {group}", user=user, group=group)
+            )
         raise TaskFailed(f"cannot remove {user} from primary group {group}; change the primary group with users.user()")
 
     is_member = user in target.members
     if state == "present":
         if is_member:
-            return ctx.changed(changed=False, summary=f"ensure {user} is in group {group}", user=user, group=group)
-        call = CallResult(changed=True, summary=f"add {user} to group {group}", user=user, group=group)
+            return ctx.changed(
+                MembershipResult(changed=False, summary=f"ensure {user} is in group {group}", user=user, group=group)
+            )
+        call = MembershipResult(changed=True, summary=f"add {user} to group {group}", user=user, group=group)
         if ctx.dry_run:
             return ctx.changed(call)
         ctx.run("gpasswd", "-a", user, group, sudo=True)
@@ -202,8 +229,10 @@ def membership(user: str, group: str, *, state: State = "present") -> CallResult
         return ctx.changed(call)
 
     if not is_member:
-        return ctx.changed(changed=False, summary=f"ensure {user} is not in group {group}", user=user, group=group)
-    call = CallResult(changed=True, summary=f"remove {user} from group {group}", user=user, group=group)
+        return ctx.changed(
+            MembershipResult(changed=False, summary=f"ensure {user} is not in group {group}", user=user, group=group)
+        )
+    call = MembershipResult(changed=True, summary=f"remove {user} from group {group}", user=user, group=group)
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run("gpasswd", "-d", user, group, sudo=True)
@@ -224,7 +253,7 @@ def _create_user(
     shell: str | None,
     create_home: bool,
     password: str | None,
-) -> CallResult:
+) -> UserResult:
     command = ["useradd"]
     command.append("-m" if create_home else "-M")
     if uid is not None:
@@ -240,7 +269,18 @@ def _create_user(
     summary = f"create user {name}"
     if password is not None:
         summary = f"{summary}; set password for {name}"
-    call = CallResult(changed=True, summary=summary, user=name)
+    applied = [
+        attribute
+        for attribute, requested in (
+            ("uid", uid),
+            ("group", group),
+            ("home", home),
+            ("shell", shell),
+            ("password", password),
+        )
+        if requested is not None
+    ]
+    call = UserResult(changed=True, summary=summary, user=name, changed_attributes=applied)
     if ctx.dry_run:
         return call
     ctx.run(*command, sudo=True)
@@ -265,7 +305,7 @@ def _modify_user(
     home: str | None,
     shell: str | None,
     password: str | None,
-) -> CallResult:
+) -> UserResult:
     if uid is not None and uid != current.uid:
         raise TaskFailed(
             f"changing an existing UID is not supported: {current.name} has UID {current.uid}, requested {uid}"
@@ -292,7 +332,7 @@ def _modify_user(
         summaries.append(f"modify user {current.name}")
     if password_changed:
         summaries.append(f"set password for {current.name}")
-    call = CallResult(
+    call = UserResult(
         changed=bool(changed_fields),
         summary="; ".join(summaries) if summaries else f"ensure user {current.name}",
         user=current.name,

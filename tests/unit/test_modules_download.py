@@ -101,6 +101,7 @@ def test_to_file_downloads_and_is_idempotent(tmp_path, http_server):
     assert stat.S_IMODE(target.stat().st_mode) == 0o644
     assert state.requests == 1
     assert len(ctx.changes) == 1
+    assert isinstance(result, download.ToFileResult)
     assert result.action == "download.to_file"
     assert sent_header(state, "Accept-Encoding") == "gzip, deflate, zstd"
     assert result.url == f"{base}/file.txt"
@@ -108,14 +109,15 @@ def test_to_file_downloads_and_is_idempotent(tmp_path, http_server):
     assert result.checksum_dest == f"sha256:{hashlib.sha256(state.payload).hexdigest()}"
     assert result.duration >= 0
     assert result.size == len(state.payload)
-    assert "path" not in result
-    assert "checksum" not in result
+    assert not hasattr(result, "path")
+    assert not hasattr(result, "checksum")
 
     second = make_context(tmp_path)
     download.to_file(f"{base}/file.txt", target)
 
     assert state.requests == 1
     assert second.changes == []
+    assert isinstance(second.calls[0], download.ToFileResult)
     assert second.calls[0].summary == f"ensure download {base}/file.txt -> {target}"
     assert second.calls[0].dest == str(target)
     assert second.calls[0].checksum_dest is None
@@ -214,6 +216,7 @@ def test_to_file_dry_run_does_not_fetch_or_write(tmp_path, http_server):
     assert state.requests == 0
     assert not target.exists()
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.changes[0], download.ToFileResult)
     assert ctx.changes[0].dest == str(target)
     assert ctx.changes[0].checksum_dest is None
     assert ctx.changes[0].duration == 0.0

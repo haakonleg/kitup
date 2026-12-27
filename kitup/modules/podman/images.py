@@ -1,6 +1,7 @@
 """Podman image pull, build, removal, and tagging."""
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ...context import current_context
@@ -32,6 +33,14 @@ from .common import (
 )
 
 
+@dataclass(slots=True, kw_only=True)
+class ImageResult(CallResult):
+    """Result of ``podman.image``."""
+
+    image: str = ""
+    source: str | None = None
+
+
 def image(
     name: str,
     *,
@@ -42,7 +51,7 @@ def image(
     force: bool = False,
     timeout: float = 600,
     sudo: bool = False,
-) -> CallResult:
+) -> ImageResult:
     """Ensure an image is present locally or absent.
 
     ``name`` is the local image name. ``source`` optionally names a
@@ -73,19 +82,12 @@ def image(
     podman_command = podman(ctx)
     if state == "present":
         if pull != "always" and image_exists(ctx, podman_command, name, sudo=sudo):
-            data = {"image": name}
-            if source is not None:
-                data["source"] = source
-            return ctx.changed(changed=False, summary=f"ensure image {name}", **data)
+            return ctx.changed(ImageResult(changed=False, summary=f"ensure image {name}", image=name, source=source))
         if pull == "never":
             raise TaskFailed(f"image is not present locally: {name}")
         platform_args = ["--platform", platform] if platform is not None else []
-        data = {"image": name}
-        summary = f"pull {name}"
-        if source is not None:
-            data["source"] = source
-            summary = f"pull {name} from {source}"
-        call = CallResult(changed=True, summary=summary, **data)
+        summary = f"pull {name} from {source}" if source is not None else f"pull {name}"
+        call = ImageResult(changed=True, summary=summary, image=name, source=source)
         if ctx.dry_run:
             return ctx.changed(call)
         ctx.run(podman_command, "pull", *platform_args, pull_source, timeout=timeout, sudo=sudo)
@@ -94,8 +96,8 @@ def image(
         return ctx.changed(call)
 
     if not image_exists(ctx, podman_command, name, sudo=sudo):
-        return ctx.changed(changed=False, summary=f"ensure image {name} is absent", image=name)
-    call = CallResult(changed=True, summary=f"remove image {name}", image=name)
+        return ctx.changed(ImageResult(changed=False, summary=f"ensure image {name} is absent", image=name))
+    call = ImageResult(changed=True, summary=f"remove image {name}", image=name)
     if ctx.dry_run:
         return ctx.changed(call)
     force_args = ["--force"] if force else []
@@ -103,6 +105,14 @@ def image(
     if image_exists(ctx, podman_command, name, sudo=sudo):
         raise TaskFailed(f"image is still present after removal: {name}")
     return ctx.changed(call)
+
+
+@dataclass(slots=True, kw_only=True)
+class BuildResult(CallResult):
+    """Result of ``podman.build``."""
+
+    image: str = ""
+    context: str = ""
 
 
 def build(
@@ -116,7 +126,7 @@ def build(
     no_cache: bool = False,
     timeout: float = 600,
     sudo: bool = False,
-) -> CallResult:
+) -> BuildResult:
     """Build an image from a context directory.
 
     Relative paths resolve like other source paths. Absolute paths are used
@@ -146,7 +156,9 @@ def build(
     argument_args = build_arg_args(build_args)
     podman_command = podman(ctx)
     if not force and image_exists(ctx, podman_command, tag, sudo=sudo):
-        return ctx.changed(changed=False, summary=f"ensure image {tag}", image=tag, context=str(context_path))
+        return ctx.changed(
+            BuildResult(changed=False, summary=f"ensure image {tag}", image=tag, context=str(context_path))
+        )
 
     command = [podman_command, "build", "-t", tag]
     if containerfile_path is not None:
@@ -158,7 +170,7 @@ def build(
         command.append("--no-cache")
     command.append(str(context_path))
 
-    call = CallResult(changed=True, summary=f"build {tag} from {context_label}", image=tag, context=str(context_path))
+    call = BuildResult(changed=True, summary=f"build {tag} from {context_label}", image=tag, context=str(context_path))
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run(*command, timeout=timeout, sudo=sudo)
@@ -167,7 +179,15 @@ def build(
     return ctx.changed(call)
 
 
-def tag(image: str, targets: str | Iterable[str], *, sudo: bool = False) -> CallResult:
+@dataclass(slots=True, kw_only=True)
+class TagResult(CallResult):
+    """Result of ``podman.tag``."""
+
+    source: str = ""
+    targets: list[str] = field(default_factory=list)
+
+
+def tag(image: str, targets: str | Iterable[str], *, sudo: bool = False) -> TagResult:
     """Add one or more target names to a local image."""
     ctx = current_context()
     require_text(image, "image name")
@@ -183,9 +203,9 @@ def tag(image: str, targets: str | Iterable[str], *, sudo: bool = False) -> Call
     source_id = image_id(ctx, podman_command, image, sudo=sudo)
     changed = [target for target in wanted if image_id_or_none(ctx, podman_command, target, sudo=sudo) != source_id]
     if not changed:
-        return ctx.changed(changed=False, summary=f"ensure tags for {image}", source=image, targets=[])
+        return ctx.changed(TagResult(changed=False, summary=f"ensure tags for {image}", source=image))
 
-    call = CallResult(changed=True, summary=f"tag {image} as {', '.join(changed)}", source=image, targets=changed)
+    call = TagResult(changed=True, summary=f"tag {image} as {', '.join(changed)}", source=image, targets=changed)
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run(podman_command, "tag", image, *changed, sudo=sudo)

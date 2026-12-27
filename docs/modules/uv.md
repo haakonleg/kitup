@@ -21,8 +21,9 @@ Declare dependencies of a uv project in its `pyproject.toml`, then sync the proj
 
 ### Result fields
 
-- `added` — requirements added or replaced (`"present"`/`"latest"` results); empty when nothing changed.
-- `removed` — table entries removed (`"absent"` results); empty when nothing was present.
+- `added` — requirements added or replaced; empty for absent calls or no change.
+- `removed` — table entries removed; empty for present/latest calls or when none
+  were present.
 - `dependencies` — the requested requirements, as given.
 - `project` — the project directory.
 
@@ -47,8 +48,9 @@ Ensure per-user uv CLI tools are installed, up to date, or uninstalled.
 
 ### Result fields
 
-- `added` — tools installed or upgraded; empty when nothing changed.
-- `removed` — tool names uninstalled; empty when nothing was installed.
+- `added` — tools installed or upgraded; empty for absent calls or no change.
+- `removed` — tools uninstalled; empty for present/latest calls or when none
+  were installed.
 - `tools` — the requested names, as given.
 
 ```python

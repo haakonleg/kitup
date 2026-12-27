@@ -27,10 +27,9 @@ Set a sysctl key, or remove its entry from a configuration file.
 ### Result fields
 
 - `key` — normalized key name.
-- `value` — formatted desired value (present results).
-- `runtime` — whether the runtime value changed (present results).
-- `path` — managed sysctl file (present results when `file` is set; absent
-  results).
+- `value` — formatted value for present calls; `None` for absent calls.
+- `runtime` — whether the runtime value changed; `False` for absent calls.
+- `path` — managed file, or `None` when no file is managed.
 
 ```python
 sysctl.key("vm.swappiness", 10, file="/etc/sysctl.d/99-kitup.conf")

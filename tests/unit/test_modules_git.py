@@ -3,7 +3,14 @@ import pytest
 from kitup.errors import TaskFailed
 from kitup.modules import git
 
-from .helpers import DEFAULT_PARSABLE_ENV, FakeCommandRunner, argvs, call_data, make_context, response
+from .helpers import (
+    DEFAULT_PARSABLE_ENV,
+    FakeCommandRunner,
+    argvs,
+    call_data,
+    make_context,
+    response,
+)
 
 URL = "https://example.test/repo.git"
 OLD_URL = "https://example.test/old.git"
@@ -49,17 +56,21 @@ def test_clone_scenarios(tmp_path):
     ctx = make_context(tmp_path, command=command)
     dest = tmp_path / "repo"
 
-    git.repo(URL, dest)
+    result = git.repo(URL, dest)
 
     assert argvs(command) == [
         ["git", "clone", URL, str(dest)],
     ]
     assert command.calls[0][1]["env"] == {"GIT_TERMINAL_PROMPT": "0"}
     assert command.calls[0][1]["sudo"] is False
+    assert isinstance(result, git.RepoResult)
     assert call_data(ctx.changes[0]) == {
         "repo": URL,
         "dest": str(dest),
         "version": "HEAD",
+        "previous_url": None,
+        "before": None,
+        "after": None,
     }
     assert ctx.changes[0].action == "git.repo"
     assert ctx.changes[0].summary == f"clone {URL} into {dest}"
@@ -179,6 +190,7 @@ def test_existing_repo_behind_remote_is_updated(tmp_path):
     assert call_data(ctx.changes[0]) == {
         "repo": URL,
         "dest": str(dest),
+        "previous_url": None,
         "before": OLD,
         "after": NEW,
         "version": "HEAD",
@@ -443,6 +455,8 @@ def test_dry_run_url_change_does_not_fetch_the_old_remote(tmp_path):
         "dest": str(dest),
         "version": "HEAD",
         "previous_url": OLD_URL,
+        "before": None,
+        "after": None,
     }
 
 
@@ -783,3 +797,32 @@ def test_resolve_local_operational_error_raises(tmp_path):
 
     with pytest.raises(TaskFailed, match="could not resolve origin/HEAD"):
         git.repo(URL, dest)
+
+
+def test_repo_results_have_a_typed_schema_across_branches(tmp_path):
+    dest = tmp_path / "repo"
+    command = FakeCommandRunner()
+    command.responses = [response(0)]
+    make_context(tmp_path, command=command)
+    cloned = git.repo(URL, dest)
+
+    existing = tmp_path / "existing"
+    existing.mkdir()
+    command = FakeCommandRunner()
+    command.responses = [*existing_checkout(existing)]
+    make_context(tmp_path, command=command)
+    converged = git.repo(URL, existing, update=False)
+
+    command = FakeCommandRunner()
+    command.responses = [*existing_checkout(existing, OLD_URL)]
+    make_context(tmp_path, command=command, dry_run=True)
+    url_change = git.repo(URL, existing)
+
+    assert cloned.previous_url is None
+    assert cloned.before is None
+    assert converged.previous_url is None
+    assert url_change.previous_url == OLD_URL
+    assert url_change.before is None
+    for result in (cloned, converged, url_change):
+        assert isinstance(result, git.RepoResult)
+        assert result.action == "git.repo"

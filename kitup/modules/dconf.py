@@ -2,6 +2,7 @@
 
 import tempfile
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, overload
 
@@ -14,6 +15,24 @@ from ..utils.validation import State, has_control_characters, require_path, requ
 
 module("dconf", "dconf database keys and subtrees (no schema required).")
 
+
+@dataclass(slots=True, kw_only=True)
+class WriteResult(CallResult):
+    """Result of ``dconf.write``."""
+
+    paths: list[str] = field(default_factory=list)
+    values: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(slots=True, kw_only=True)
+class LoadResult(CallResult):
+    """Result of ``dconf.load``."""
+
+    dir: str = ""
+    paths: list[str] = field(default_factory=list)
+    src: str | None = None
+
+
 _SCRATCH_PREFIX: Final = "kitup-dconf-"
 _KEYFILE_HEADER: Final = "[/]"
 # A leading throwaway group keeps a top-level ``Encoding`` key from being
@@ -22,14 +41,14 @@ _KEYFILE_GUARD: Final = "[kitup]"
 
 
 @overload
-def write(path: str, value: Any = ..., *, state: State = "present") -> CallResult: ...
+def write(path: str, value: Any = ..., *, state: State = "present") -> WriteResult: ...
 
 
 @overload
-def write(path: Mapping[str, Any], *, state: State = "present") -> CallResult: ...
+def write(path: Mapping[str, Any], *, state: State = "present") -> WriteResult: ...
 
 
-def write(path: str | Mapping[str, Any], value: Any = gvariant.MISSING, *, state: State = "present") -> CallResult:
+def write(path: str | Mapping[str, Any], value: Any = gvariant.MISSING, *, state: State = "present") -> WriteResult:
     """Manage one or more dconf keys by absolute path.
 
     Pass a mapping to set several keys in one call. ``state="absent"`` resets a
@@ -97,7 +116,7 @@ def dump(directory: str = "/") -> str:
     return _dconf(ctx, "dump", directory)
 
 
-def load(directory: str, content: str | None = None, *, source: str | Path | None = None) -> CallResult:
+def load(directory: str, content: str | None = None, *, source: str | Path | None = None) -> LoadResult:
     """Load keys under ``directory`` from keyfile text or a source file.
 
     Pass ``content`` with keyfile text, or ``source`` with a path to a keyfile.
@@ -110,7 +129,7 @@ def load(directory: str, content: str | None = None, *, source: str | Path | Non
         raise TaskFailed("dconf load takes either content or source, not both")
     if content is None and source is None:
         raise TaskFailed("dconf load requires content or source")
-    data: dict[str, Any] = {"dir": directory}
+    src: str | None = None
     if source is not None:
         require_path(source, "dconf source")
         source_path = ctx.resolve_source(source)
@@ -120,7 +139,7 @@ def load(directory: str, content: str | None = None, *, source: str | Path | Non
             raise TaskFailed(f"could not read dconf source {source_path}: {exc}") from exc
         except UnicodeDecodeError as exc:
             raise TaskFailed(f"dconf source is not UTF-8 text: {source_path}") from exc
-        data["src"] = str(source_path)
+        src = str(source_path)
     else:
         if not isinstance(content, str):
             raise TaskFailed("dconf keyfile content must be a string")
@@ -131,11 +150,24 @@ def load(directory: str, content: str | None = None, *, source: str | Path | Non
     paths = list(canonical)
     changed = any(_read_key(ctx, path) != text for path, text in canonical.items())
     count = _key_count(len(paths))
-    data["paths"] = paths
     if not changed:
-        return ctx.changed(changed=False, summary=f"ensure {count} under {directory}", **data)
+        return ctx.changed(
+            LoadResult(
+                changed=False,
+                summary=f"ensure {count} under {directory}",
+                dir=directory,
+                paths=paths,
+                src=src,
+            )
+        )
 
-    result = CallResult(changed=True, summary=f"load {count} under {directory}", **data)
+    result = LoadResult(
+        changed=True,
+        summary=f"load {count} under {directory}",
+        dir=directory,
+        paths=paths,
+        src=src,
+    )
     if ctx.dry_run:
         return ctx.changed(result)
     ctx.run("dconf", "load", directory, stdin=content, sudo=False)
@@ -152,7 +184,7 @@ def variant(text: str) -> gvariant.Variant:
     return gvariant.variant(text, "dconf")
 
 
-def _set_keys(ctx: TaskContext, values: Mapping[str, Any]) -> CallResult:
+def _set_keys(ctx: TaskContext, values: Mapping[str, Any]) -> WriteResult:
     paths = list(values)
     texts = {path: gvariant.format_value(value, label="dconf") for path, value in values.items()}
     canonical = _scratch_canonical(ctx, "/", _keyfile_for(texts))
@@ -168,7 +200,7 @@ def _set_keys(ctx: TaskContext, values: Mapping[str, Any]) -> CallResult:
             summaries.append(f"set {path}={texts[path]}")
             writes.append(path)
 
-    result = CallResult(
+    result = WriteResult(
         changed=bool(writes),
         summary="; ".join(summaries),
         paths=paths,
@@ -181,12 +213,12 @@ def _set_keys(ctx: TaskContext, values: Mapping[str, Any]) -> CallResult:
     return result
 
 
-def _reset_key(ctx: TaskContext, path: str) -> CallResult:
+def _reset_key(ctx: TaskContext, path: str) -> WriteResult:
     current = _read_key(ctx, path)
     if current == _read_key(ctx, path, default=True):
-        return CallResult(changed=False, summary=f"ensure {path} is reset", paths=[path])
+        return WriteResult(changed=False, summary=f"ensure {path} is reset", paths=[path])
 
-    result = CallResult(changed=True, summary=f"reset {path}", paths=[path])
+    result = WriteResult(changed=True, summary=f"reset {path}", paths=[path])
     if ctx.dry_run:
         return result
     ctx.run("dconf", "reset", path, sudo=False)

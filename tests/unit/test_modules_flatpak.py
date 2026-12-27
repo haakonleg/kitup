@@ -33,7 +33,7 @@ def test_remote_present_adds_missing_remote_and_noops_or_dry_runs(tmp_path):
     command.responses = [response(0), response(0)]
     ctx = make_context(tmp_path, command=command)
 
-    flatpak.remote(REMOTE, REMOTE_URL)
+    result = flatpak.remote(REMOTE, REMOTE_URL)
 
     assert argvs(command) == [
         REMOTES,
@@ -46,6 +46,7 @@ def test_remote_present_adds_missing_remote_and_noops_or_dry_runs(tmp_path):
             REMOTE_URL,
         ],
     ]
+    assert isinstance(result, flatpak.RemoteResult)
     assert command.calls[0][1]["sudo"] is False
     assert command.calls[1][1]["sudo"] is True
     assert call_data(ctx.changes[0]) == {
@@ -105,7 +106,7 @@ def test_remote_absent_removes_existing_and_noops_when_missing(tmp_path):
         REMOTE,
     ]
     assert command.calls[1][1]["sudo"] is True
-    assert call_data(ctx.changes[0]) == {"remote": REMOTE, "scope": "system"}
+    assert call_data(ctx.changes[0]) == {"remote": REMOTE, "url": None, "scope": "system"}
     assert ctx.changes[0].summary == f"remove remote {REMOTE}"
 
     command = FakeCommandRunner()
@@ -185,7 +186,7 @@ def test_packages_present_installs_missing_refs_and_noops_when_installed(tmp_pat
     ]
     assert command.calls[1][1]["sudo"] is True
     assert command.calls[2][0] == LIST
-    assert call_data(ctx.changes[0]) == {"added": [APP], "scope": "system"}
+    assert call_data(ctx.changes[0]) == {"added": [APP], "removed": [], "scope": "system"}
     assert ctx.changes[0].summary == f"+{APP}"
 
 
@@ -208,7 +209,7 @@ def test_packages_present_installs_only_missing_refs_and_matches_full_refs(tmp_p
         "--system",
         RUNTIME,
     ]
-    assert call_data(ctx.changes[0]) == {"added": [RUNTIME], "scope": "system"}
+    assert call_data(ctx.changes[0]) == {"added": [RUNTIME], "removed": [], "scope": "system"}
 
     command = FakeCommandRunner()
     command.responses = [
@@ -242,7 +243,7 @@ def test_packages_absent_removes_refs_all_branches_and_noops_when_missing(tmp_pa
         APP_REF,
     ]
     assert command.calls[1][1]["sudo"] is True
-    assert call_data(ctx.changes[0]) == {"removed": [APP_REF], "scope": "system"}
+    assert call_data(ctx.changes[0]) == {"added": [], "removed": [APP_REF], "scope": "system"}
     assert ctx.changes[0].summary == f"-{APP_REF}"
 
     command = FakeCommandRunner()
@@ -271,6 +272,7 @@ def test_packages_absent_removes_refs_all_branches_and_noops_when_missing(tmp_pa
         "org.example.App/x86_64/beta",
     ]
     assert call_data(ctx.changes[0]) == {
+        "added": [],
         "removed": [APP_REF, "org.example.App/x86_64/beta"],
         "scope": "system",
     }
@@ -357,3 +359,46 @@ def test_install_and_removal_verification_failures_are_reported(tmp_path):
 
     with pytest.raises(TaskFailed, match="still installed after removal"):
         flatpak.packages([APP], state="absent")
+
+
+def test_results_have_a_typed_schema_across_branches(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [response(0, ""), response(0)]
+    make_context(tmp_path, command=command)
+    added_remote = flatpak.remote(REMOTE, REMOTE_URL)
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, f"{REMOTE}\n"), response(0)]
+    make_context(tmp_path, command=command)
+    removed_remote = flatpak.remote(REMOTE, state="absent")
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, f"{REMOTE}\n")]
+    make_context(tmp_path, command=command)
+    kept_remote = flatpak.remote(REMOTE, REMOTE_URL)
+
+    assert removed_remote.url is None
+    for result in (added_remote, removed_remote, kept_remote):
+        assert isinstance(result, flatpak.RemoteResult)
+        assert result.action == "flatpak.remote"
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, ""), response(0), response(0, installed((APP, APP_REF)))]
+    make_context(tmp_path, command=command)
+    installed_app = flatpak.packages([APP])
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, installed((APP, APP_REF))), response(0), response(0, "")]
+    make_context(tmp_path, command=command)
+    removed_app = flatpak.packages([APP], state="absent")
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, installed((APP, APP_REF)))]
+    make_context(tmp_path, command=command)
+    kept_app = flatpak.packages([APP])
+
+    assert installed_app.removed == []
+    assert removed_app.added == []
+    for result in (installed_app, removed_app, kept_app):
+        assert isinstance(result, flatpak.PackagesResult)
+        assert result.action == "flatpak.packages"

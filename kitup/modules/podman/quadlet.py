@@ -2,6 +2,7 @@
 
 import shlex
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...context import current_context
@@ -27,6 +28,14 @@ from .common import (
 )
 
 
+@dataclass(slots=True, kw_only=True)
+class QuadletResult(CallResult):
+    """Result of ``podman.quadlet``."""
+
+    path: str = ""
+    container: str = ""
+
+
 def quadlet(
     name: str,
     *,
@@ -39,7 +48,7 @@ def quadlet(
     install_target: str | None = None,
     stop_timeout: int | None = None,
     mode: int | str | None = 0o644,
-) -> CallResult:
+) -> QuadletResult:
     """Write a Quadlet ``.container`` file.
 
     The parent directory must already exist in a real run. The Quadlet is
@@ -80,20 +89,18 @@ def quadlet(
         extra_lines=extra_lines,
         install_target=target,
     )
-    return ctx.changed(
-        file_actions.apply_bytes(
-            ctx,
-            path,
-            content.encode(),
-            mode=mode,
-            owner=None,
-            group=None,
-            summary=f"write quadlet {name} to {path}",
-            unchanged_summary=f"ensure quadlet {name} in {path}",
-            data={"path": str(path), "container": name},
-            sudo=sudo,
-        )
+    outcome = file_actions.apply_bytes(
+        ctx,
+        path,
+        content.encode(),
+        mode=mode,
+        owner=None,
+        group=None,
+        summary=f"write quadlet {name} to {path}",
+        unchanged_summary=f"ensure quadlet {name} in {path}",
+        sudo=sudo,
     )
+    return ctx.changed(QuadletResult(changed=outcome.changed, summary=outcome.summary, path=str(path), container=name))
 
 
 def _quadlet_exec(command: str | Sequence[str] | None) -> str | None:

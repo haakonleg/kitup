@@ -126,10 +126,12 @@ def test_runtime_only_when_file_is_none(tmp_path):
         ["sysctl", "-n", "vm.swappiness"],
     ]
     assert command.calls[1][1]["sudo"] is True
+    assert isinstance(ctx.changes[0], sysctl.KeyResult)
     assert call_data(ctx.changes[0]) == {
         "key": "vm.swappiness",
         "value": "10",
         "runtime": True,
+        "path": None,
     }
     assert ctx.changes[0].action == "sysctl.key"
     assert ctx.changes[0].summary == "set vm.swappiness=10"
@@ -181,7 +183,12 @@ def test_absent_scenarios_and_missing_file_removal(tmp_path):
     sysctl.key("vm.swappiness", state="absent", file=conf)
     assert conf.read_text() == "other = 1\n"
     assert len(ctx.changes) == 1
-    assert call_data(ctx.changes[0]) == {"path": str(conf), "key": "vm.swappiness"}
+    assert call_data(ctx.changes[0]) == {
+        "path": str(conf),
+        "key": "vm.swappiness",
+        "value": None,
+        "runtime": False,
+    }
     assert ctx.changes[0].summary == f"remove vm.swappiness from {conf}"
 
     conf.write_text("other = 1\n")
@@ -371,3 +378,29 @@ def test_runtime_readback_mismatch_raises(tmp_path):
 
     assert conf.read_text() == "vm.swappiness = 60\n"
     assert ctx.changes == []
+
+
+def test_key_results_have_a_typed_schema_across_branches(tmp_path):
+    conf = tmp_path / "99-kitup.conf"
+    conf.write_text("vm.swappiness = 60\n")
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, "60\n"), response(0), response(0, "10\n")]
+    make_sysctl_context(tmp_path, command=command)
+    present = sysctl.key("vm.swappiness", 10, file=conf)
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, "10\n")]
+    make_sysctl_context(tmp_path, command=command)
+    runtime_only = sysctl.key("vm.swappiness", 10)
+
+    make_sysctl_context(tmp_path)
+    absent = sysctl.key("vm.swappiness", state="absent", file=conf)
+
+    assert present.path == str(conf)
+    assert runtime_only.path is None
+    assert absent.value is None
+    assert absent.runtime is False
+    for result in (present, runtime_only, absent):
+        assert isinstance(result, sysctl.KeyResult)
+        assert result.action == "sysctl.key"

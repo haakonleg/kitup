@@ -2,7 +2,8 @@
 
 These helpers build on :mod:`kitup.utils.file_primitives` and add
 ``TaskContext`` behavior: dry runs, privileged-worker routing, diffs, and
-``CallResult`` construction. They are not embedded in the worker.
+outcome records for modules to compose into results. They are not embedded in
+the worker.
 """
 
 import difflib
@@ -17,7 +18,6 @@ from typing import Any, Final, cast
 from ..context import TaskContext
 from ..errors import TaskFailed
 from ..privileged.protocol import Request
-from ..results import CallResult
 from . import ini as ini_ops
 from .file_primitives import (
     apply_metadata,
@@ -48,6 +48,27 @@ class FileInfo:
     size: int
     mtime_ns: int
     link: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ApplyOutcome:
+    """Outcome of a filesystem mutation before module result composition."""
+
+    changed: bool
+    summary: str
+
+
+@dataclass(frozen=True, slots=True)
+class IniOutcome:
+    """Outcome and payload of an INI edit before module result composition."""
+
+    changed: bool
+    summary: str
+    path: str
+    section: str | None
+    option: str | None
+    value: str | Sequence[str] | None
+    ini_action: str
 
 
 class PathPolicy(StrEnum):
@@ -394,7 +415,6 @@ def apply_change(
     path: Path,
     *,
     summary: str,
-    data: dict[str, Any],
     sudo: bool,
     old: bytes | None,
     new: bytes | None,
@@ -402,8 +422,8 @@ def apply_change(
     owner: str | int | None = None,
     group: str | int | None = None,
     check_parent: bool = True,
-) -> CallResult:
-    """Emit a diff, honor a dry run, then perform a write and return its call.
+) -> ApplyOutcome:
+    """Emit a diff, honor a dry run, then perform a write and return its outcome.
 
     ``write`` performs the actual mutation. ``check_parent`` verifies that the
     destination's parent exists before writing. A dry run returns before the
@@ -413,11 +433,11 @@ def apply_change(
         emit_diff(ctx, path, old, new)
     if ctx.dry_run:
         resolve_metadata(owner, group)
-        return CallResult(changed=True, summary=summary, **data)
+        return ApplyOutcome(changed=True, summary=summary)
     if check_parent:
         require_parent(ctx, path, sudo=sudo)
     write()
-    return CallResult(changed=True, summary=summary, **data)
+    return ApplyOutcome(changed=True, summary=summary)
 
 
 def apply_bytes(
@@ -429,13 +449,12 @@ def apply_bytes(
     owner: str | int | None,
     group: str | int | None,
     summary: str,
-    data: dict[str, Any],
     sudo: bool,
     unchanged_summary: str | None = None,
     snapshot: FileSnapshot | None = None,
     check_parent: bool = True,
-) -> CallResult:
-    """Write bytes idempotently, returning the resulting call.
+) -> ApplyOutcome:
+    """Write bytes idempotently, returning the resulting outcome.
 
     Existing symlinks are replaced rather than followed. ``mode=None``
     preserves an existing mode and uses ``0o644`` for new files.
@@ -463,7 +482,6 @@ def apply_bytes(
             group=group,
             summary=summary,
             unchanged_summary=unchanged_summary,
-            data=data,
             sudo=sudo,
         )
 
@@ -478,7 +496,6 @@ def apply_bytes(
         ctx,
         path,
         summary=summary,
-        data=data,
         sudo=sudo,
         old=old,
         new=content,
@@ -496,10 +513,9 @@ def apply_text(
     *,
     snapshot: FileSnapshot,
     summary: str,
-    data: dict[str, Any],
     sudo: bool,
     unchanged_summary: str | None = None,
-) -> CallResult:
+) -> ApplyOutcome:
     """Write text idempotently, preserving the metadata of an existing file.
 
     ``snapshot`` is the stat and content the caller already read for ``path``.
@@ -512,7 +528,7 @@ def apply_text(
     """
     old_text = snapshot.text(path)
     if snapshot.info is not None and new_text == old_text:
-        return CallResult(changed=False, summary=unchanged_summary or summary, **data)
+        return ApplyOutcome(changed=False, summary=unchanged_summary or summary)
     try:
         payload = new_text.encode()
     except UnicodeEncodeError as exc:
@@ -529,7 +545,6 @@ def apply_text(
         owner=None,
         group=None,
         summary=summary,
-        data=data,
         sudo=sudo,
         unchanged_summary=unchanged_summary,
         snapshot=snapshot,
@@ -548,8 +563,8 @@ def apply_ini(
     sudo: bool,
     option_pattern: re.Pattern[str] | None = None,
     snapshot: FileSnapshot | None = None,
-) -> CallResult:
-    """Apply one INI edit to ``target`` and return the resulting call.
+) -> IniOutcome:
+    """Apply one INI edit to ``target`` and return the resulting outcome.
 
     Shared by modules that edit INI-style files (``files.ini``,
     ``dnf.config``, ``pip.config``). Callers validate the arguments first:
@@ -558,8 +573,8 @@ def apply_ini(
     and when it is ``None`` the ``option`` line — or the whole ``section``
     when ``option`` is also ``None`` — is removed instead. ``snapshot`` is the
     stat and content the caller already read for ``target``; when omitted, the
-    target is read here. The returned call is not recorded; the caller records
-    it with ``ctx.changed``.
+    target is read here. The returned outcome is not recorded; the caller
+    composes and records its module result with ``ctx.changed``.
     """
     if value is not None and option is None:
         raise TaskFailed("ini value requires an option")
@@ -571,7 +586,6 @@ def apply_ini(
     lines = text.splitlines(keepends=True)
 
     where = f"[{section}] of {target}" if section is not None else str(target)
-    data: dict[str, Any] = {"path": str(target), "section": section, "option": option, "value": value}
     display = value if value is None or isinstance(value, str) else ", ".join(value)
 
     new_lines: list[str]
@@ -600,18 +614,29 @@ def apply_ini(
         new_text += "\n"
 
     changed = new_text != text
-    data["ini_action"] = ini_action if changed else "unchanged"
     if changed:
-        return apply_text(
+        outcome = apply_text(
             ctx,
             target,
             new_text,
             snapshot=snapshot,
             summary=summary,
-            data=data,
             sudo=sudo,
         )
-    return CallResult(changed=False, summary=unchanged_summary, **data)
+        changed = outcome.changed
+        summary = outcome.summary
+    else:
+        summary = unchanged_summary
+        ini_action = "unchanged"
+    return IniOutcome(
+        changed=changed,
+        summary=summary,
+        path=str(target),
+        section=section,
+        option=option,
+        value=value,
+        ini_action=ini_action,
+    )
 
 
 def apply_metadata_ctx(
@@ -673,10 +698,9 @@ def reconcile_metadata(
     owner: str | int | None,
     group: str | int | None,
     summary: str,
-    data: dict[str, Any],
     sudo: bool,
     unchanged_summary: str | None = None,
-) -> CallResult:
+) -> ApplyOutcome:
     """Reconcile metadata of an existing path without reading its content.
 
     ``info`` is the result of :func:`stat`; ``None`` means the path is missing,
@@ -684,8 +708,8 @@ def reconcile_metadata(
     ``unchanged_summary`` the desired state when nothing changes.
     """
     if reconcile_metadata_changed(ctx, path, info, mode=mode, owner=owner, group=group, sudo=sudo):
-        return CallResult(changed=True, summary=summary, **data)
-    return CallResult(changed=False, summary=unchanged_summary or summary, **data)
+        return ApplyOutcome(changed=True, summary=summary)
+    return ApplyOutcome(changed=False, summary=unchanged_summary or summary)
 
 
 def remove(
@@ -696,29 +720,26 @@ def remove(
     force: bool,
     sudo: bool,
     summary: str | None = None,
-    data: dict[str, Any] | None = None,
     allow_directory: bool = True,
     unchanged_summary: str | None = None,
-) -> CallResult:
+) -> ApplyOutcome:
     """Remove a file, symlink, or directory idempotently.
 
     ``info`` is the result of :func:`stat`; pass ``None`` when the path is
-    missing. When ``summary`` or ``data`` are omitted, use a generic
-    ``rmdir``/``remove`` summary and data. ``unchanged_summary`` describes the
-    desired state when the path is already absent.
+    missing. When ``summary`` is omitted, use a generic ``rmdir``/``remove``
+    summary. ``unchanged_summary`` describes the desired state when the path is
+    already absent.
     """
     is_dir = info is not None and info.is_dir and not info.is_symlink
     if not allow_directory:
         require_path_kind(path, info, policy=PathPolicy.NOT_DIRECTORY)
     operation = "rmdir" if is_dir and not force else "remove"
-    if data is None:
-        data = {"path": str(path)}
     if summary is None:
         summary = f"{operation} {path}"
     if info is None:
-        return CallResult(changed=False, summary=unchanged_summary or f"ensure {path} is absent", **data)
+        return ApplyOutcome(changed=False, summary=unchanged_summary or f"ensure {path} is absent")
     if ctx.dry_run:
-        return CallResult(changed=True, summary=summary, **data)
+        return ApplyOutcome(changed=True, summary=summary)
     if privileged(ctx, sudo=sudo):
         try:
             worker_request(ctx, "remove", path=str(path), force=force)
@@ -726,14 +747,14 @@ def remove(
             if is_dir and not force:
                 raise TaskFailed(f"directory is not empty: {path}") from exc
             raise TaskFailed(f"could not remove {path}: {exc}") from exc
-        return CallResult(changed=True, summary=summary, **data)
+        return ApplyOutcome(changed=True, summary=summary)
     try:
         remove_path(path, force=force)
     except OSError as exc:
         if is_dir and not force:
             raise TaskFailed(f"directory is not empty: {path}") from exc
         raise TaskFailed(f"could not remove {path}: {exc}") from exc
-    return CallResult(changed=True, summary=summary, **data)
+    return ApplyOutcome(changed=True, summary=summary)
 
 
 def _write_bytes(

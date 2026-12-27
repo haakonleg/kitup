@@ -102,8 +102,7 @@ When changing packaging or the zipapp builder:
 
 ## Code style
 
-- Follow PEP 8 with 4-space indentation and a **120**-character line limit
-  (`ruff` enforces `E501`).
+- Follow PEP 8 with 4-space indentation and a **120**-character line limit.
 - Do not add `from __future__ import annotations`; Python 3.14 defers
   annotations by default.
 - Prefer modern Python 3.14+ syntax and typing features: PEP 695 generics,
@@ -139,31 +138,36 @@ When changing packaging or the zipapp builder:
   `ctx = current_context()` as the first statement after the docstring; private
   helpers take an explicit `ctx: TaskContext`. Never use the `ctx`, `vars`, or
   `facts` proxies in library code; they are for user code.
-- Modules MUST be idempotent: inspect current state first and change only what
-  is needed. Record exactly one flat `CallResult` per public module method
-  invocation, merging multi-step operations into it, and return one from every
-  method that can record a change, whether or not it changed anything. Use
-  `ctx.changed(action=..., summary=..., **data)` for inline results or
-  `ctx.changed(result)` when a helper already returns a `CallResult`.
-- Every `CallResult` MUST set `action` to the API method identifier in
-  ``"<module>.<method>"`` form, for example ``"command.run"`` or
-  ``"files.copy"``. User task code may omit it; `ctx.changed` then uses
-  ``"task.<function name>"``.
-- Helpers that build `CallResult` MUST accept the caller's `action` rather than
-  hard-coding one, unless the helper serves exactly one public method.
-- Only module and user task code may call `ctx.changed(...)`; helpers,
-  `TaskContext` methods, and the output layer return `CallResult` objects or
-  data instead.
-- Record no-change calls too, with `changed=False` and the same data fields as
-  the changed case (empty lists or false flags where appropriate). Use these
-  summary forms:
-  - Changed: concise action/past-tense summary, e.g. ``write /etc/x`` or
+- Modules MUST be idempotent: inspect current state and change only what is
+  needed. Each public module method invocation uses `ctx.changed(result)` to
+  record exactly one flat `CallResult` subclass, merging multi-step operations
+  into it; every method that can record a change returns that object, whether
+  changed or not. `changed` and `summary` are required keyword-only fields.
+- Built-in modules MUST leave `action` empty; `ctx.changed` infers
+  ``"<module>.<method>"`` (e.g. ``"command.run"``) from the public calling
+  frame. User tasks default to ``"task.<function name>"`` and may override it
+  with an explicit `action`.
+- Helpers return internal outcome records or data, never record calls or import
+  module result classes. Only public module functions and user task code may
+  call `ctx.changed(...)`; the output layer reads `action`, `changed`, and
+  `summary`.
+- Define each public method's fixed, structural schema as a
+  `@dataclass(slots=True, kw_only=True)` `CallResult` subclass beside the
+  function, with a module-scoped `PascalCase` name ending in `Result`. Every
+  branch constructs that class with the same fields; no-change calls set
+  `changed=False`. Identical schemas share the primary method's class; its
+  docstring names both methods. Payload fields have precise types and neutral
+  defaults (``None``, ``""``, ``0.0``, ``False``, or empty collections via
+  ``field(default_factory=...)``). No private result builders or `**data`
+  expansion; see ``kitup/modules/command.py``.
+- Use these summary forms:
+  - Changed: concise past-tense action, e.g. ``write /etc/x`` or
     ``enabled foo.service``.
   - No change: ``ensure <desired state>``, e.g. ``ensure file /etc/x`` or
     ``ensure foo.service is enabled``; use ``ensure <resource> is absent`` for
     removals.
   - Guarded command skip: ``skip <command>``.
-  - Simulated dry-run command: ``would ...``; other modules report their normal
+  - Simulated dry-run command: ``would ...``; other modules use their normal
     changed summary.
   - ``changed=False`` probes may use the command or operation as the summary.
   Join multiple steps with ``"; "``.
@@ -187,6 +191,9 @@ When changing packaging or the zipapp builder:
 - Add or update tests with every behavior change; for new module behavior, cover
   the happy path, idempotency (run twice, assert one change), dry-run, and
   failures.
+- Test result branches with `isinstance(result, MethodResult)` and action
+  assertions; use `call_data` from ``tests/unit/helpers.py`` for payload
+  comparisons.
 - Write pytest functions named `test_<behavior>`, not test classes.
 - Test observable behavior and state transitions, not implementation details.
 - Use `pytest.raises(..., match="...")` for error paths.

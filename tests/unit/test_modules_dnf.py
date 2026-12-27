@@ -59,7 +59,8 @@ def test_present_install_scenarios(tmp_path):
         "--setopt=install_weak_deps=False",
         "vim",
     ]
-    assert call_data(ctx.changes[0]) == {"added": ["vim"], "groups": [], "packages": ["vim"]}
+    assert call_data(ctx.changes[0]) == {"added": ["vim"], "removed": [], "groups": [], "packages": ["vim"]}
+    assert isinstance(ctx.changes[0], dnf.PackagesResult)
     assert ctx.changes[0].action == "dnf.packages"
     assert ctx.changes[0].summary == "+vim"
 
@@ -257,7 +258,7 @@ def test_group_install_scenarios(tmp_path):
         "--setopt=install_weak_deps=False",
         "desktop",
     ]
-    assert call_data(ctx.changes[0]) == {"added": ["desktop"], "groups": ["desktop"], "packages": []}
+    assert call_data(ctx.changes[0]) == {"added": ["desktop"], "removed": [], "groups": ["desktop"], "packages": []}
 
     # an @-prefixed group and a plain package install together in one transaction
     command = FakeCommandRunner()
@@ -284,6 +285,7 @@ def test_group_install_scenarios(tmp_path):
     assert command.calls[2][1]["sudo"] is True
     assert call_data(ctx.changes[0]) == {
         "added": ["@multimedia", "ripgrep"],
+        "removed": [],
         "groups": ["multimedia"],
         "packages": ["ripgrep"],
     }
@@ -346,7 +348,12 @@ def test_remove_scenarios(tmp_path):
 
     dnf.packages(["@multimedia"], state="absent")
     assert command.calls[1][0] == ["dnf5", "remove", "-y", "@multimedia"]
-    assert call_data(ctx.changes[0]) == {"removed": ["multimedia"], "groups": ["multimedia"], "packages": []}
+    assert call_data(ctx.changes[0]) == {
+        "added": [],
+        "removed": ["multimedia"],
+        "groups": ["multimedia"],
+        "packages": [],
+    }
 
     # group=True uses the group subcommand instead
     command.responses = [
@@ -357,7 +364,12 @@ def test_remove_scenarios(tmp_path):
     ctx = make_context(tmp_path, command=command)
     dnf.packages(["multimedia"], group=True, state="absent")
     assert command.calls[4][0] == ["dnf5", "group", "remove", "-y", "multimedia"]
-    assert call_data(ctx.changes[0]) == {"removed": ["multimedia"], "groups": ["multimedia"], "packages": []}
+    assert call_data(ctx.changes[0]) == {
+        "added": [],
+        "removed": ["multimedia"],
+        "groups": ["multimedia"],
+        "packages": [],
+    }
 
     # installed packages are removed
     command = FakeCommandRunner()
@@ -379,9 +391,13 @@ def test_swap_replaces_package_and_is_idempotent(tmp_path):
     command.responses = [response(0, "OK:ffmpeg\n")]
     ctx = make_context(tmp_path, command=command)
 
-    dnf.swap("ffmpeg-free", "ffmpeg")
+    result = dnf.swap("ffmpeg-free", "ffmpeg")
     assert argvs(command) == [["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "ffmpeg"]]
     assert ctx.changes == []
+    assert isinstance(result, dnf.SwapResult)
+    assert result.action == "dnf.swap"
+    assert result.changed is False
+    assert call_data(result) == {"removed": "ffmpeg-free", "installed": "ffmpeg"}
 
     command.responses = [
         response(1, "package ffmpeg is not installed\n"),
@@ -400,6 +416,7 @@ def test_swap_replaces_package_and_is_idempotent(tmp_path):
     ]
     assert command.calls[2][1]["sudo"] is True
     assert command.calls[3][0] == ["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "ffmpeg"]
+    assert isinstance(ctx.changes[0], dnf.SwapResult)
     assert call_data(ctx.changes[0]) == {"removed": "ffmpeg-free", "installed": "ffmpeg"}
     assert ctx.changes[0].summary == "swap ffmpeg-free -> ffmpeg"
 
@@ -460,13 +477,17 @@ def test_autoremove_scenarios(tmp_path):
         ]
     ]
     assert ctx.changes == []
+    assert isinstance(ctx.calls[0], dnf.AutoremoveResult)
+    assert ctx.calls[0].action == "dnf.autoremove"
     assert ctx.calls[0].summary == "ensure no unneeded packages"
+    assert call_data(ctx.calls[0]) == {"removed": []}
 
     command.responses = [response(0, "libfoo\n libbar \n"), response(0)]
     ctx = make_context(tmp_path, command=command)
     dnf.autoremove()
     assert command.calls[2][0] == ["dnf5", "autoremove", "-y"]
     assert command.calls[2][1]["sudo"] is True
+    assert isinstance(ctx.changes[0], dnf.AutoremoveResult)
     assert call_data(ctx.changes[0]) == {"removed": ["libfoo", "libbar"]}
     assert ctx.changes[0].summary == "-libfoo -libbar"
 
@@ -494,6 +515,8 @@ def test_copr_scenarios(tmp_path):
         "-y",
         "owner/project",
     ]
+    assert isinstance(ctx.changes[0], dnf.CoprResult)
+    assert ctx.changes[0].action == "dnf.copr"
     assert call_data(ctx.changes[0]) == {"repository": "owner/project"}
 
     # an enabled COPR is removed
@@ -538,6 +561,8 @@ def test_rpm_scenarios(tmp_path):
     assert command.calls[1][0] == ["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "tool-release"]
     assert command.calls[2][0] == ["dnf5", "install", "-y", source]
     assert command.calls[2][1]["sudo"] is True
+    assert isinstance(result, dnf.RpmResult)
+    assert result.action == "dnf.rpm"
     assert call_data(result) == {"installed": ["tool-release"]}
 
     # an already installed release package is a no-op
@@ -557,6 +582,7 @@ def test_rpm_scenarios(tmp_path):
         ["rpm", "-q", "--queryformat", "OK:%{NAME}\n", "tool-release"],
     ]
     assert result.changed is False
+    assert isinstance(result, dnf.RpmResult)
     assert call_data(result) == {"installed": []}
     assert ctx.changes == []
 
@@ -640,6 +666,8 @@ def test_repository_scenarios(tmp_path):
         "--save-filename=tool.repo",
     ]
     assert command.calls[1][1]["sudo"] is True
+    assert isinstance(ctx.changes[0], dnf.RepositoryResult)
+    assert ctx.changes[0].action == "dnf.repository"
     assert call_data(ctx.changes[0]) == {
         "repository": "https://example.test/tool.repo",
         "path": str(reposdir / "tool.repo"),
@@ -755,6 +783,7 @@ def test_config_set_absent_and_dry_run(tmp_path):
     result = dnf.config("best", value=True, path=path)
 
     assert path.read_text() == "[main]\ninstallonly_limit = 3\nbest = True\n"
+    assert isinstance(result, dnf.ConfigResult)
     assert result.action == "dnf.config"
     assert result.changed is True
     assert result.summary == f"set best in [main] of {path}"
@@ -874,8 +903,8 @@ def test_config_defaults_to_etc_dnf_conf(tmp_path, monkeypatch):
     result = dnf.config("best", value=True)
 
     assert target.read_text() == "[main]\nbest = True\n"
-    assert result["path"] == str(target)
-    assert result["section"] == "main"
+    assert result.path == str(target)
+    assert result.section == "main"
 
 
 def test_config_uses_privileged_worker_when_sudo(tmp_path):
@@ -981,6 +1010,7 @@ def test_nevra_request_counts_as_installed(tmp_path):
     assert command.calls[1][0] == ["dnf5", "install", "-y", "--setopt=install_weak_deps=False", "vim"]
     assert call_data(ctx.changes[0]) == {
         "added": ["vim"],
+        "removed": [],
         "groups": [],
         "packages": ["vim"],
     }
@@ -1030,3 +1060,39 @@ def test_group_description_is_not_an_installed_identity(tmp_path):
     assert result.changed is True
     assert argvs(command)[1] == ["dnf5", "install", "-y", "--setopt=install_weak_deps=False", "@Multimedia"]
     assert call_data(result)["added"] == ["Multimedia"]
+
+
+def test_packages_results_have_a_typed_schema_across_branches(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [
+        response(1, "package vim is not installed\n"),
+        response(0),
+        response(0, "OK:vim\n"),
+    ]
+    make_context(tmp_path, command=command)
+    installed = dnf.packages(["vim"])
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, "OK:vim\n")]
+    make_context(tmp_path, command=command)
+    kept = dnf.packages(["vim"])
+
+    command = FakeCommandRunner()
+    command.responses = [
+        response(0, "OK:vim\n"),
+        response(0),
+        response(1, "package vim is not installed\n"),
+    ]
+    make_context(tmp_path, command=command)
+    removed = dnf.packages(["vim"], state="absent")
+
+    command = FakeCommandRunner()
+    command.responses = [response(1, "package vim is not installed\n")]
+    make_context(tmp_path, command=command)
+    already_absent = dnf.packages(["vim"], state="absent")
+
+    assert installed.removed == []
+    assert removed.added == []
+    for result in (installed, kept, removed, already_absent):
+        assert isinstance(result, dnf.PackagesResult)
+        assert result.action == "dnf.packages"

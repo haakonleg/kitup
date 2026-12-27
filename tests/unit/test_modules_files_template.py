@@ -5,6 +5,7 @@ import pytest
 
 from kitup.errors import TaskFailed
 from kitup.modules import files
+from kitup.modules.files.template_render import TemplateResult
 from kitup.registry import Bundle
 
 from .helpers import call_data, make_context, plain_output, privileged_context, write_source
@@ -50,7 +51,10 @@ def test_template_renders_vars_facts_and_variables(tmp_path):
     assert dest.read_text() == "port=2222\nhost=example\nfact=example\nuser=ada\n"
     assert stat.S_IMODE(dest.stat().st_mode) == 0o644
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.changes[0], TemplateResult)
     assert ctx.changes[0].action == "files.template"
+    assert ctx.changes[0].dest == str(dest)
+    assert ctx.changes[0].src == str(source)
     assert call_data(ctx.changes[0]) == {"dest": str(dest), "src": str(source)}
 
 
@@ -65,6 +69,7 @@ def test_template_is_idempotent(tmp_path):
 
     assert dest.read_text() == "value=1\n"
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.calls[-1], TemplateResult)
     assert ctx.calls[-1].summary == f"ensure {dest} from {source}"
 
 
@@ -272,6 +277,7 @@ def test_template_preserves_existing_mode_and_applies_explicit_mode(tmp_path):
 
     files.template(source, dest, mode=0o640)
     assert len(ctx.changes) == 1
+    assert isinstance(ctx.changes[0], TemplateResult)
     assert ctx.changes[0].action == "files.template"
     assert stat.S_IMODE(dest.stat().st_mode) == 0o640
 
@@ -283,10 +289,13 @@ def test_dry_run(tmp_path):
     ctx = template_context(tmp_path, vars=SimpleNamespace(VALUE=1), dry_run=True)
 
     # A dry run reports the change without writing it.
-    files.template(source, dest)
+    result = files.template(source, dest)
 
     assert not dest.exists()
     assert len(ctx.changes) == 1
+    assert isinstance(result, TemplateResult)
+    assert result.action == "files.template"
+    assert result.changed is True
 
     # Rendering errors are still reported in dry-run mode.
     write_source(source, "{{ missing }}\n")

@@ -31,7 +31,8 @@ resolution may store the image under a different local name. Pulls with
 ### Result fields
 
 - `image` — local image name.
-- `source` — pull source, when supplied (pull results only).
+- `source` — pull source for present calls; `None` when not supplied or for
+  absent calls.
 
 ```python
 podman.image("docker.io/library/fedora:latest")

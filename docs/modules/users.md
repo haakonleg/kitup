@@ -37,8 +37,8 @@ not accept a group list.
 ### Result fields
 
 - `user` — login name.
-- `changed_attributes` — changed attributes such as `group`, `home`, `shell`, or
-  `password` (modify results only).
+- `changed_attributes` — attributes changed or applied (requested attributes on
+  creation); empty for removals and no-change results.
 
 ```python
 users.group("deploy")

@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Final, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -48,7 +49,22 @@ type _HostnameKind = Literal["static", "pretty"]
 _DNS_LABEL_RE: Final = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
-def hostname(name: str | None = None, *, pretty: str | None = None) -> CallResult:
+@dataclass(slots=True, kw_only=True)
+class HostnameResult(CallResult):
+    """Result of ``host.hostname``."""
+
+    hostnames: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class _HostnameOutcome:
+    """Unrecorded per-kind convergence outcome composed into ``HostnameResult``."""
+
+    changed: bool
+    summary: str
+
+
+def hostname(name: str | None = None, *, pretty: str | None = None) -> HostnameResult:
     """Ensure the static and/or pretty system hostname.
 
     ``name`` manages the static hostname. ``pretty`` manages the pretty
@@ -61,22 +77,31 @@ def hostname(name: str | None = None, *, pretty: str | None = None) -> CallResul
     static = None if name is None else _require_hostname(name)
     pretty_name = None if pretty is None else _require_pretty(pretty)
 
-    calls: list[CallResult] = []
+    outcomes: list[_HostnameOutcome] = []
     hostnames: dict[str, str] = {}
     if static is not None:
-        calls.append(_converge_hostname(ctx, "static", static))
+        outcomes.append(_converge_hostname(ctx, "static", static))
         hostnames["static"] = static
     if pretty_name is not None:
-        calls.append(_converge_hostname(ctx, "pretty", pretty_name))
+        outcomes.append(_converge_hostname(ctx, "pretty", pretty_name))
         hostnames["pretty"] = pretty_name
     return ctx.changed(
-        changed=any(call.changed for call in calls),
-        summary="; ".join(call.summary for call in calls),
-        hostnames=hostnames,
+        HostnameResult(
+            changed=any(outcome.changed for outcome in outcomes),
+            summary="; ".join(outcome.summary for outcome in outcomes),
+            hostnames=hostnames,
+        )
     )
 
 
-def timezone(zone: str) -> CallResult:
+@dataclass(slots=True, kw_only=True)
+class TimezoneResult(CallResult):
+    """Result of ``host.timezone``."""
+
+    timezone: str = ""
+
+
+def timezone(zone: str) -> TimezoneResult:
     """Ensure the system time zone."""
     ctx = current_context()
     _require_token(zone, "time zone")
@@ -87,9 +112,9 @@ def timezone(zone: str) -> CallResult:
 
     current = _timedatectl_property(ctx, "Timezone")
     if current == zone:
-        return ctx.changed(changed=False, summary=f"ensure time zone {zone}", timezone=zone)
+        return ctx.changed(TimezoneResult(changed=False, summary=f"ensure time zone {zone}", timezone=zone))
 
-    call = CallResult(changed=True, summary=f"set time zone {zone}", timezone=zone)
+    call = TimezoneResult(changed=True, summary=f"set time zone {zone}", timezone=zone)
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run("timedatectl", "set-timezone", zone, sudo=True)
@@ -98,7 +123,14 @@ def timezone(zone: str) -> CallResult:
     return ctx.changed(call)
 
 
-def ntp(enabled: bool) -> CallResult:  # noqa: FBT001 - positional boolean matches the module API
+@dataclass(slots=True, kw_only=True)
+class NtpResult(CallResult):
+    """Result of ``host.ntp``."""
+
+    ntp: bool = False
+
+
+def ntp(enabled: bool) -> NtpResult:  # noqa: FBT001 - positional boolean matches the module API
     """Enable or disable network time synchronization."""
     ctx = current_context()
     require_bool(enabled, "enabled")
@@ -107,18 +139,27 @@ def ntp(enabled: bool) -> CallResult:  # noqa: FBT001 - positional boolean match
     current = _parse_yes_no(values["NTP"], "NTP")
     action = "enable" if enabled else "disable"
     if current == enabled:
-        return ctx.changed(changed=False, summary=f"ensure network time synchronization is {action}d", ntp=enabled)
+        return ctx.changed(
+            NtpResult(changed=False, summary=f"ensure network time synchronization is {action}d", ntp=enabled)
+        )
     if not _parse_yes_no(values["CanNTP"], "CanNTP"):
         raise TaskFailed("network time synchronization is not available (CanNTP=no)")
 
-    call = CallResult(changed=True, summary=f"{action} network time synchronization", ntp=enabled)
+    call = NtpResult(changed=True, summary=f"{action} network time synchronization", ntp=enabled)
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run("timedatectl", "set-ntp", "true" if enabled else "false", sudo=True)
     return ctx.changed(call)
 
 
-def rtc_local(enabled: bool = False) -> CallResult:  # noqa: FBT001, FBT002 - positional boolean matches the module API
+@dataclass(slots=True, kw_only=True)
+class RtcLocalResult(CallResult):
+    """Result of ``host.rtc_local``."""
+
+    rtc_local: bool = False
+
+
+def rtc_local(enabled: bool = False) -> RtcLocalResult:  # noqa: FBT001, FBT002 - positional boolean matches the module API
     """Configure whether the hardware clock is interpreted as local time."""
     ctx = current_context()
     require_bool(enabled, "enabled")
@@ -126,9 +167,9 @@ def rtc_local(enabled: bool = False) -> CallResult:  # noqa: FBT001, FBT002 - po
     current = _parse_yes_no(_timedatectl_property(ctx, "LocalRTC"), "LocalRTC")
     mode = "local time" if enabled else "UTC"
     if current == enabled:
-        return ctx.changed(changed=False, summary=f"ensure RTC is {mode}", rtc_local=enabled)
+        return ctx.changed(RtcLocalResult(changed=False, summary=f"ensure RTC is {mode}", rtc_local=enabled))
 
-    call = CallResult(changed=True, summary=f"set RTC to {mode}", rtc_local=enabled)
+    call = RtcLocalResult(changed=True, summary=f"set RTC to {mode}", rtc_local=enabled)
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run("timedatectl", "set-local-rtc", "1" if enabled else "0", "--adjust-system-clock", sudo=True)
@@ -137,7 +178,14 @@ def rtc_local(enabled: bool = False) -> CallResult:  # noqa: FBT001, FBT002 - po
     return ctx.changed(call)
 
 
-def locale(values: Mapping[str, str]) -> CallResult:
+@dataclass(slots=True, kw_only=True)
+class LocaleResult(CallResult):
+    """Result of ``host.locale``."""
+
+    locale: dict[str, str] = field(default_factory=dict)
+
+
+def locale(values: Mapping[str, str]) -> LocaleResult:
     """Ensure system locale variables, leaving unmanaged variables unchanged."""
     ctx = current_context()
     if not isinstance(values, Mapping):
@@ -157,9 +205,11 @@ def locale(values: Mapping[str, str]) -> CallResult:
     assignments = [f"{key}={value}" for key, value in desired.items()]
     current = _localectl_status(ctx)
     if all(_locale_satisfied(current, key, value) for key, value in desired.items()):
-        return ctx.changed(changed=False, summary=f"ensure locale {' '.join(assignments)}", locale=desired)
+        return ctx.changed(
+            LocaleResult(changed=False, summary=f"ensure locale {' '.join(assignments)}", locale=desired)
+        )
 
-    call = CallResult(changed=True, summary=f"set locale {' '.join(assignments)}", locale=desired)
+    call = LocaleResult(changed=True, summary=f"set locale {' '.join(assignments)}", locale=desired)
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run("localectl", "set-locale", *assignments, sudo=True)
@@ -171,21 +221,20 @@ def locale(values: Mapping[str, str]) -> CallResult:
     return ctx.changed(call)
 
 
-def _converge_hostname(ctx: TaskContext, kind: _HostnameKind, desired: str) -> CallResult:
+def _converge_hostname(ctx: TaskContext, kind: _HostnameKind, desired: str) -> _HostnameOutcome:
     current = _hostnamectl_get(ctx, kind)
     clearing = kind == "pretty" and desired == ""
     if current == desired:
         summary = "ensure pretty hostname is cleared" if clearing else f"ensure {kind} hostname {desired}"
-        return CallResult(changed=False, summary=summary, hostname=desired, kind=kind)
+        return _HostnameOutcome(changed=False, summary=summary)
 
     summary = "clear pretty hostname" if clearing else f"set {kind} hostname {desired}"
-    call = CallResult(changed=True, summary=summary, hostname=desired, kind=kind)
     if ctx.dry_run:
-        return call
+        return _HostnameOutcome(changed=True, summary=summary)
     ctx.run("hostnamectl", "hostname", f"--{kind}", desired, sudo=True)
     if _hostnamectl_get(ctx, kind) != desired:
         raise TaskFailed(f"{kind} hostname did not change to {desired!r}")
-    return call
+    return _HostnameOutcome(changed=True, summary=summary)
 
 
 def _hostnamectl_get(ctx: TaskContext, kind: _HostnameKind) -> str:

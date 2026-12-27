@@ -21,10 +21,11 @@ Ensure Python packages are installed, up to date, or removed.
 
 ### Result fields
 
-- `added` — package names installed (`"present"`/`"latest"` results); empty when nothing changed.
-- `removed` — package names uninstalled (`"absent"` results); empty when nothing was installed.
+- `added` — packages installed; empty for absent calls or no change.
+- `removed` — packages uninstalled; empty for present/latest calls or when none
+  were installed.
 - `packages` — the requested names, as given.
-- `venv` — the virtual environment path, when `venv` was given.
+- `venv` — the virtual environment path; `None` when `venv` was not given.
 
 ```python
 pip.packages(["gunicorn==23.0", "psycopg[binary]"], venv="/opt/myapp/venv")

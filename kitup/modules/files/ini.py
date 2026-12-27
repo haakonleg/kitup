@@ -1,6 +1,7 @@
 """Idempotent INI-style file editing."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...context import current_context
@@ -10,6 +11,17 @@ from ...utils import file_actions
 from ...utils import ini as ini_ops
 from ...utils.paths import expand_path
 from ...utils.validation import State, require_bool, require_path, require_state
+
+
+@dataclass(slots=True, kw_only=True)
+class IniResult(CallResult):
+    """Result of ``files.ini``."""
+
+    path: str = ""
+    section: str | None = None
+    option: str | None = None
+    value: str | Sequence[str] | None = None
+    ini_action: str = ""
 
 
 def ini(
@@ -22,7 +34,7 @@ def ini(
     state: State = "present",
     create: bool = True,
     sudo: bool = False,
-) -> CallResult:
+) -> IniResult:
     """Set or remove one option in an INI-style file, section by section.
 
     Sections are matched case-sensitively as ``[section]`` headers; with
@@ -56,15 +68,24 @@ def ini(
     elif value is not None:
         raise TaskFailed("ini state 'absent' does not take a value")
 
+    outcome = file_actions.apply_ini(
+        ctx,
+        expand_path(path, error=TaskFailed),
+        section=section,
+        option=option,
+        value=set_value,
+        match=match,
+        create=create,
+        sudo=sudo,
+    )
     return ctx.changed(
-        file_actions.apply_ini(
-            ctx,
-            expand_path(path, error=TaskFailed),
-            section=section,
-            option=option,
-            value=set_value,
-            match=match,
-            create=create,
-            sudo=sudo,
+        IniResult(
+            changed=outcome.changed,
+            summary=outcome.summary,
+            path=outcome.path,
+            section=outcome.section,
+            option=outcome.option,
+            value=outcome.value,
+            ini_action=outcome.ini_action,
         )
     )

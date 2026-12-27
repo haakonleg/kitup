@@ -1,5 +1,6 @@
 """Idempotent marked-block editing for managed text files."""
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...context import current_context
@@ -17,7 +18,14 @@ from ...utils.validation import (
 )
 
 
-def block(path: str | Path, marker: str, content: str, *, state: State = "present", sudo: bool = False) -> CallResult:
+@dataclass(slots=True, kw_only=True)
+class BlockResult(CallResult):
+    """Result of ``files.block``."""
+
+    path: str = ""
+
+
+def block(path: str | Path, marker: str, content: str, *, state: State = "present", sudo: bool = False) -> BlockResult:
     """Create, update, or remove a marked block in a file."""
     ctx = current_context()
     require_state(state, "block")
@@ -51,9 +59,7 @@ def block(path: str | Path, marker: str, content: str, *, state: State = "presen
     else:
         if bounds is None:
             return ctx.changed(
-                changed=False,
-                summary=f"ensure {marker} block is absent from {target}",
-                path=str(target),
+                BlockResult(changed=False, summary=f"ensure {marker} block is absent from {target}", path=str(target))
             )
         start, stop = bounds
         new_lines = [*lines[:start], *lines[stop + 1 :]]
@@ -61,18 +67,10 @@ def block(path: str | Path, marker: str, content: str, *, state: State = "presen
         unchanged_summary = f"ensure {marker} block is absent from {target}"
 
     new_text = "".join(new_lines)
-    return ctx.changed(
-        file_actions.apply_text(
-            ctx,
-            target,
-            new_text,
-            snapshot=snapshot,
-            summary=summary,
-            unchanged_summary=unchanged_summary,
-            data={"path": str(target)},
-            sudo=sudo,
-        )
+    outcome = file_actions.apply_text(
+        ctx, target, new_text, snapshot=snapshot, summary=summary, unchanged_summary=unchanged_summary, sudo=sudo
     )
+    return ctx.changed(BlockResult(changed=outcome.changed, summary=outcome.summary, path=str(target)))
 
 
 def _block_markers(marker: str) -> tuple[str, str]:

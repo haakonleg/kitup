@@ -2,6 +2,7 @@
 
 import tempfile
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from ..context import TaskContext, current_context
@@ -15,6 +16,15 @@ from ..utils.validation import State, require_no_leading_dash, require_state, re
 module("gsettings", "GNOME settings.")
 
 
+@dataclass(slots=True, kw_only=True)
+class KeyResult(CallResult):
+    """Result of ``gsettings.key``."""
+
+    schema: str = ""
+    key: str = ""
+    value: Any = None
+
+
 def variant(text: str) -> gvariant.Variant:
     """Wrap verbatim GVariant text for values without a native Python mapping.
 
@@ -25,7 +35,7 @@ def variant(text: str) -> gvariant.Variant:
     return gvariant.variant(text, "gsettings")
 
 
-def key(schema: str, key: str, value: Any = gvariant.MISSING, *, state: State = "present") -> CallResult:
+def key(schema: str, key: str, value: Any = gvariant.MISSING, *, state: State = "present") -> KeyResult:
     """Manage a gsettings key, or reset it to its schema default."""
     ctx = current_context()
     require_state(state, "gsettings")
@@ -42,14 +52,16 @@ def key(schema: str, key: str, value: Any = gvariant.MISSING, *, state: State = 
     canonical = _canonical(ctx, schema, key, text)
     if _get(ctx, schema, key) == canonical:
         return ctx.changed(
-            changed=False,
-            summary=f"ensure {schema} {key}={text}",
-            schema=schema,
-            key=key,
-            value=value,
+            KeyResult(
+                changed=False,
+                summary=f"ensure {schema} {key}={text}",
+                schema=schema,
+                key=key,
+                value=value,
+            )
         )
 
-    call = CallResult(changed=True, summary=f"set {schema} {key}={text}", schema=schema, key=key, value=value)
+    call = KeyResult(changed=True, summary=f"set {schema} {key}={text}", schema=schema, key=key, value=value)
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run("gsettings", "set", schema, key, text, sudo=False)
@@ -79,14 +91,14 @@ def _require_key_args(ctx: TaskContext, schema: str, key: str) -> None:
     gvariant.require_user_session(ctx, "gsettings")
 
 
-def _reset(ctx: TaskContext, schema: str, key: str) -> CallResult:
+def _reset(ctx: TaskContext, schema: str, key: str) -> KeyResult:
     # Read first so a missing schema or key fails before recording a change.
     current = _get(ctx, schema, key)
     default = _get(ctx, schema, key, env={"GSETTINGS_BACKEND": "memory"})
     if current == default:
-        return CallResult(changed=False, summary=f"ensure {schema} {key} is reset", schema=schema, key=key)
+        return KeyResult(changed=False, summary=f"ensure {schema} {key} is reset", schema=schema, key=key)
 
-    call = CallResult(changed=True, summary=f"reset {schema} {key}", schema=schema, key=key)
+    call = KeyResult(changed=True, summary=f"reset {schema} {key}", schema=schema, key=key)
     if ctx.dry_run:
         return call
     ctx.run("gsettings", "reset", schema, key, sudo=False)

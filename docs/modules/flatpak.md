@@ -27,7 +27,7 @@ it.
 
 - `remote` — remote name.
 - `scope` — `"system"` or `"user"`.
-- `url` — repository URL (present-state results only).
+- `url` — repository URL for present calls; `None` for absent calls.
 
 ```python
 flatpak.remote(
@@ -63,11 +63,9 @@ not moved or reinstalled.
 
 ### Result fields
 
-- `added` — refs installed (present results).
-- `removed` — refs removed (absent results).
+- `added` — refs installed; empty for absent calls or no change.
+- `removed` — refs removed; empty for present calls or no change.
 - `scope` — `"system"` or `"user"`.
-
-No-change results use an empty `added` or `removed` list.
 
 ```python
 flatpak.packages(

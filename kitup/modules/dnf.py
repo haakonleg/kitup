@@ -1,7 +1,8 @@
 """RPM package, package-group, repository, and dnf.conf configuration management."""
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 from urllib.parse import urlparse
@@ -32,6 +33,64 @@ from ..utils.validation import (
 module("dnf", "RPM packages, groups, repositories, COPR, and dnf.conf options.")
 
 
+@dataclass(slots=True, kw_only=True)
+class PackagesResult(CallResult):
+    """Result of ``dnf.packages``."""
+
+    added: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    groups: list[str] = field(default_factory=list)
+    packages: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True, kw_only=True)
+class SwapResult(CallResult):
+    """Result of ``dnf.swap``."""
+
+    removed: str = ""
+    installed: str = ""
+
+
+@dataclass(slots=True, kw_only=True)
+class AutoremoveResult(CallResult):
+    """Result of ``dnf.autoremove``."""
+
+    removed: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True, kw_only=True)
+class CoprResult(CallResult):
+    """Result of ``dnf.copr``."""
+
+    repository: str = ""
+
+
+@dataclass(slots=True, kw_only=True)
+class RepositoryResult(CallResult):
+    """Result of ``dnf.repository``."""
+
+    repository: str = ""
+    path: str = ""
+
+
+@dataclass(slots=True, kw_only=True)
+class RpmResult(CallResult):
+    """Result of ``dnf.rpm``."""
+
+    installed: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True, kw_only=True)
+class ConfigResult(CallResult):
+    """Result of ``dnf.config``."""
+
+    path: str = ""
+    section: str | None = None
+    option: str | None = None
+    value: str | Sequence[str] | None = None
+    ini_action: str = ""
+
+
 _DEFAULT_CONFIG_PATH: Final = Path("/etc/dnf/dnf.conf")
 _MISSING_PACKAGE: Final = re.compile(r"^package (.+) is not installed$")
 _INSTALLED_MARKER: Final = "OK:"
@@ -48,7 +107,7 @@ def packages(
     allowerasing: bool = False,
     enablerepo: Iterable[str] | str | None = None,
     disablerepo: Iterable[str] | str | None = None,
-) -> CallResult:
+) -> PackagesResult:
     """Ensure packages or package groups are present or absent.
 
     Names beginning with ``@`` are treated as package groups. With
@@ -101,7 +160,7 @@ def packages(
     return ctx.changed(result)
 
 
-def swap(old: str, new: str, *, allowerasing: bool = False) -> CallResult:
+def swap(old: str, new: str, *, allowerasing: bool = False) -> SwapResult:
     """Replace ``old`` with ``new`` unless ``new`` is already installed."""
     ctx = current_context()
     require_text(old, "package to remove")
@@ -110,9 +169,11 @@ def swap(old: str, new: str, *, allowerasing: bool = False) -> CallResult:
     require_no_leading_dash(old, "package to remove")
     require_no_leading_dash(new, "package to install")
     if _rpm_installed(ctx, new):
-        return ctx.changed(changed=False, summary=f"ensure {new} replaces {old}", removed=old, installed=new)
+        return ctx.changed(
+            SwapResult(changed=False, summary=f"ensure {new} replaces {old}", removed=old, installed=new)
+        )
 
-    result = CallResult(changed=True, summary=f"swap {old} -> {new}", removed=old, installed=new)
+    result = SwapResult(changed=True, summary=f"swap {old} -> {new}", removed=old, installed=new)
     if ctx.dry_run:
         return ctx.changed(result)
     command = [_dnf_command(ctx), "swap", "-y", old, new]
@@ -127,20 +188,17 @@ def swap(old: str, new: str, *, allowerasing: bool = False) -> CallResult:
 
 def _ensure_absent(
     ctx: TaskContext, *, group_names: list[str], package_names: list[str], explicit_group: bool
-) -> CallResult:
+) -> PackagesResult:
     installed_groups = _installed_groups(ctx, group_names)
     installed_packages = _installed_packages(ctx, package_names)
     if not installed_groups and not installed_packages:
-        return CallResult(
+        return PackagesResult(
             changed=False,
             summary="ensure packages are absent: " + " ".join(_display_names(group_names, package_names)),
-            removed=[],
-            groups=[],
-            packages=[],
         )
 
     removed = _affected_names(installed_groups, installed_packages)
-    result = CallResult(
+    result = PackagesResult(
         changed=True,
         summary=format_items(removed, sign="-"),
         removed=removed,
@@ -166,7 +224,7 @@ def _ensure_absent(
     return result
 
 
-def autoremove() -> CallResult:
+def autoremove() -> AutoremoveResult:
     """Remove unused package dependencies."""
     ctx = current_context()
     unneeded = _query_package_names(
@@ -175,17 +233,17 @@ def autoremove() -> CallResult:
         "could not list unneeded packages",
     )
     if not unneeded:
-        return ctx.changed(changed=False, summary="ensure no unneeded packages", removed=[])
+        return ctx.changed(AutoremoveResult(changed=False, summary="ensure no unneeded packages"))
 
     summary = format_items(unneeded, sign="-")
-    call = CallResult(changed=True, summary=summary, removed=unneeded)
+    call = AutoremoveResult(changed=True, summary=summary, removed=unneeded)
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run(_dnf_command(ctx), "autoremove", "-y", sudo=True)
     return ctx.changed(call)
 
 
-def copr(project: str, *, state: State = "present") -> CallResult:
+def copr(project: str, *, state: State = "present") -> CoprResult:
     """Ensure a COPR project is enabled or removed."""
     ctx = current_context()
     require_state(state, "COPR")
@@ -196,7 +254,7 @@ def copr(project: str, *, state: State = "present") -> CallResult:
 
     if configured == (state == "present"):
         desired = "enabled" if state == "present" else "removed"
-        return ctx.changed(changed=False, summary=f"ensure COPR {project} is {desired}", repository=project)
+        return ctx.changed(CoprResult(changed=False, summary=f"ensure COPR {project} is {desired}", repository=project))
 
     if state == "present":
         summary = f"enable COPR {project}"
@@ -204,7 +262,7 @@ def copr(project: str, *, state: State = "present") -> CallResult:
     else:
         summary = f"remove COPR {project}"
         command = ["copr", "remove", project]
-    call = CallResult(changed=True, summary=summary, repository=project)
+    call = CoprResult(changed=True, summary=summary, repository=project)
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run(_dnf_command(ctx), *command, sudo=True)
@@ -222,7 +280,9 @@ def _copr_configured(output: str, project: str) -> bool:
     return False
 
 
-def repository(source: str | Path | None = None, *, state: State = "present", name: str | None = None) -> CallResult:
+def repository(
+    source: str | Path | None = None, *, state: State = "present", name: str | None = None
+) -> RepositoryResult:
     """Ensure a repository from a .repo file is present or absent.
 
     URLs are passed through. Relative local paths resolve against the
@@ -242,11 +302,14 @@ def repository(source: str | Path | None = None, *, state: State = "present", na
         filename = _repo_filename(resolved_source, name)
         path = _repository_path(ctx, filename)
         if path.exists():
-            call = CallResult(
-                changed=False, summary=f"ensure repository {filename}", repository=resolved_source, path=str(path)
+            call = RepositoryResult(
+                changed=False,
+                summary=f"ensure repository {filename}",
+                repository=resolved_source,
+                path=str(path),
             )
             return ctx.changed(call)
-        call = CallResult(
+        call = RepositoryResult(
             changed=True, summary=f"add repository {filename}", repository=resolved_source, path=str(path)
         )
         command = _add_repository_command(ctx, resolved_source, filename)
@@ -257,11 +320,16 @@ def repository(source: str | Path | None = None, *, state: State = "present", na
         filename = _repo_filename(None, name)
         path = _repository_path(ctx, filename)
         if not path.exists():
-            call = CallResult(
-                changed=False, summary=f"ensure repository {filename} is absent", repository=filename, path=str(path)
+            call = RepositoryResult(
+                changed=False,
+                summary=f"ensure repository {filename} is absent",
+                repository=filename,
+                path=str(path),
             )
             return ctx.changed(call)
-        call = CallResult(changed=True, summary=f"remove repository {filename}", repository=filename, path=str(path))
+        call = RepositoryResult(
+            changed=True, summary=f"remove repository {filename}", repository=filename, path=str(path)
+        )
         command = ["rm", "-f", str(path)]
 
     if ctx.dry_run:
@@ -270,7 +338,7 @@ def repository(source: str | Path | None = None, *, state: State = "present", na
     return ctx.changed(call)
 
 
-def rpm(sources: str | Path | Iterable[str | Path]) -> CallResult:
+def rpm(sources: str | Path | Iterable[str | Path]) -> RpmResult:
     """Install release RPMs from URLs or local paths.
 
     URLs are passed through. Relative local paths resolve against the
@@ -290,8 +358,8 @@ def rpm(sources: str | Path | Iterable[str | Path]) -> CallResult:
     names = _rpm_source_names(ctx, wanted)
     missing = _missing_packages(ctx, names)
     if not missing:
-        return ctx.changed(changed=False, summary=f"ensure {', '.join(labels)} installed", installed=[])
-    call = CallResult(changed=True, summary=f"install {', '.join(labels)}", installed=missing)
+        return ctx.changed(RpmResult(changed=False, summary=f"ensure {', '.join(labels)} installed"))
+    call = RpmResult(changed=True, summary=f"install {', '.join(labels)}", installed=missing)
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run(_dnf_command(ctx), "install", "-y", *wanted, sudo=True)
@@ -306,7 +374,7 @@ def config(
     state: State = "present",
     path: str | Path | None = None,
     sudo: bool = True,
-) -> CallResult:
+) -> ConfigResult:
     """Set or remove one option in a ``dnf.conf``-style INI file.
 
     Options are written canonically as ``option = value`` in ``[section]``.
@@ -332,16 +400,18 @@ def config(
         raise TaskFailed("config state 'absent' does not take a value")
 
     target = expand_path(path, error=TaskFailed) if path is not None else _DEFAULT_CONFIG_PATH
+    outcome = file_actions.apply_ini(
+        ctx, target, section=section, option=option, value=set_value, match=None, create=True, sudo=sudo
+    )
     return ctx.changed(
-        file_actions.apply_ini(
-            ctx,
-            target,
-            section=section,
-            option=option,
-            value=set_value,
-            match=None,
-            create=True,
-            sudo=sudo,
+        ConfigResult(
+            changed=outcome.changed,
+            summary=outcome.summary,
+            path=outcome.path,
+            section=outcome.section,
+            option=outcome.option,
+            value=outcome.value,
+            ini_action=outcome.ini_action,
         )
     )
 
@@ -358,16 +428,13 @@ def _ensure_present(
     allowerasing: bool,
     enablerepo: list[str],
     disablerepo: list[str],
-) -> CallResult:
+) -> PackagesResult:
     missing_groups = _missing_group_names(ctx, group_names)
     missing_packages = _missing_packages(ctx, package_names)
     if not missing_groups and not missing_packages:
-        return CallResult(
+        return PackagesResult(
             changed=False,
             summary="ensure packages are present: " + " ".join(_display_names(group_names, package_names)),
-            added=[],
-            groups=[],
-            packages=[],
         )
 
     added = _affected_names(missing_groups, missing_packages)
@@ -396,7 +463,7 @@ def _ensure_present(
     else:
         command = [_dnf_command(ctx), "install", "-y", *options, *specs]
 
-    result = CallResult(
+    result = PackagesResult(
         changed=True,
         summary=format_items(added, sign="+"),
         added=added,

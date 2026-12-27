@@ -5,7 +5,7 @@ from kitup.errors import PrivilegeError, TaskFailed
 from kitup.modules import command
 from kitup.registry import Bundle, side_effect
 from kitup.resolver import resolve
-from kitup.results import Status
+from kitup.results import CallResult, Status, UntypedCallResult
 from kitup.runner import Runner
 from kitup.utils.importer import load_task_module
 from kitup.variables import Vars
@@ -74,7 +74,7 @@ def test_status_inference_and_summary(tmp_path):
     skipped = Bundle("skipped")
 
     add_task(ok, lambda: None)
-    add_task(changed, lambda: current_context().changed(summary="+x", x=1))
+    add_task(changed, lambda: current_context().changed(UntypedCallResult(changed=True, summary="+x", data={"x": 1})))
     add_task(skipped, lambda: current_context().skip("not needed"))
 
     code, text, _ = run_plan(tmp_path, [ok, changed, skipped])
@@ -109,7 +109,7 @@ def test_no_change_call_is_recorded_but_keeps_the_task_ok(tmp_path):
 
     def check():
         ctx = current_context()
-        ctx.changed(changed=False, summary="ensure thing")
+        ctx.changed(CallResult(changed=False, summary="ensure thing"))
 
     add_task(bundle, check, name="Check")
 
@@ -128,7 +128,7 @@ def test_calls_recorded_before_skip_are_retained(tmp_path):
 
     def check():
         ctx = current_context()
-        ctx.changed(summary="prepared")
+        ctx.changed(CallResult(changed=True, summary="prepared"))
         ctx.skip("done")
 
     add_task(bundle, check, name="Check")
@@ -148,7 +148,7 @@ def test_later_tasks_read_changed_skipped_dry_run_and_failed_results(tmp_path):
 
     def check():
         ctx = current_context()
-        ctx.changed(summary="+updates", available=True)
+        ctx.changed(UntypedCallResult(changed=True, summary="+updates", data={"available": True}))
         return "release-1"
 
     def apply():
@@ -187,7 +187,7 @@ def test_later_tasks_read_changed_skipped_dry_run_and_failed_results(tmp_path):
 
     def dry_check():
         ctx = current_context()
-        ctx.changed(summary="would change", would="change")
+        ctx.changed(UntypedCallResult(changed=True, summary="would change", data={"would": "change"}))
 
     def read_dry():
         ctx = current_context()
@@ -238,11 +238,11 @@ def test_value_returns_the_task_return_value(tmp_path):
 
     def check():
         ctx = current_context()
-        return ctx.changed(summary="+updates", dest="/tmp/fzf.tar.gz")
+        return ctx.changed(UntypedCallResult(changed=True, summary="+updates", data={"dest": "/tmp/fzf.tar.gz"}))
 
     def apply():
         ctx = current_context()
-        seen.append(ctx.value(check).dest)
+        seen.append(ctx.value(check).data["dest"])
 
     add_task(bundle, check, name="Check")
     add_task(bundle, apply, name="Apply")
@@ -373,7 +373,7 @@ def test_privilege_error_preserves_changes_and_notes(tmp_path):
 
     def fail():
         ctx = current_context()
-        ctx.changed(summary="prepared", step="prepared")
+        ctx.changed(UntypedCallResult(changed=True, summary="prepared", data={"step": "prepared"}))
         ctx.note("a note")
         raise PrivilegeError("no credentials")
 
@@ -463,7 +463,7 @@ def test_deferred_side_effect_runs_at_end_of_bundle_and_before_next_bundle(tmp_p
     def install():
         ctx = current_context()
         calls.append("install")
-        ctx.changed(summary="+pkg")
+        ctx.changed(CallResult(changed=True, summary="+pkg"))
         ctx.side_effect(effect)
 
     add_task(bundle, install, name="Install")
@@ -487,7 +487,7 @@ def test_deferred_side_effect_runs_at_end_of_bundle_and_before_next_bundle(tmp_p
     def install():
         ctx = current_context()
         calls.append("install")
-        ctx.changed(summary="+pkg")
+        ctx.changed(CallResult(changed=True, summary="+pkg"))
         ctx.side_effect(effect)
 
     add_task(base, install, name="Install")
@@ -514,7 +514,7 @@ def test_immediate_side_effect_runs_before_and_affects_next_task(tmp_path):
     def configure():
         ctx = current_context()
         calls.append("configure")
-        ctx.changed(summary="+conf")
+        ctx.changed(CallResult(changed=True, summary="+conf"))
         ctx.side_effect(effect)
 
     def check():
@@ -597,7 +597,7 @@ def test_failures_and_side_effects(tmp_path):
 
     def configure():
         ctx = current_context()
-        ctx.changed(summary="+conf")
+        ctx.changed(CallResult(changed=True, summary="+conf"))
         ctx.side_effect(immediate)
         ctx.side_effect(deferred)
 
@@ -620,7 +620,7 @@ def test_one_shot_side_effects_run_once_per_bundle_but_can_retry_after_skip(tmp_
 
     def register():
         ctx = current_context()
-        ctx.changed(summary="+pkg")
+        ctx.changed(CallResult(changed=True, summary="+pkg"))
         ctx.side_effect(effect)
 
     add_task(base, register, name="Base install")
@@ -635,7 +635,7 @@ def test_one_shot_side_effects_run_once_per_bundle_but_can_retry_after_skip(tmp_
 
     def register_twice():
         ctx = current_context()
-        ctx.changed(summary="+pkg")
+        ctx.changed(CallResult(changed=True, summary="+pkg"))
         ctx.side_effect(effect)
         ctx.side_effect(effect)
 
@@ -658,12 +658,12 @@ def test_one_shot_side_effects_run_once_per_bundle_but_can_retry_after_skip(tmp_
 
     def first():
         ctx = current_context()
-        ctx.changed(summary="+first")
+        ctx.changed(CallResult(changed=True, summary="+first"))
         ctx.side_effect(retry_effect)
 
     def second():
         ctx = current_context()
-        ctx.changed(summary="+second")
+        ctx.changed(CallResult(changed=True, summary="+second"))
         ctx.side_effect(retry_effect)
 
     add_task(bundle, first, name="First")
@@ -685,7 +685,7 @@ def test_immediate_side_effects_run_for_every_registration(tmp_path):
 
     def configure():
         ctx = current_context()
-        ctx.changed(summary="+conf")
+        ctx.changed(CallResult(changed=True, summary="+conf"))
         ctx.side_effect(effect)
         ctx.side_effect(effect)
 
@@ -709,7 +709,7 @@ def test_side_effect_failures_abort(tmp_path):
 
     def configure():
         ctx = current_context()
-        ctx.changed(summary="+conf")
+        ctx.changed(CallResult(changed=True, summary="+conf"))
         ctx.side_effect(effect)
 
     add_task(bundle, configure, name="Configure")
@@ -733,7 +733,7 @@ def test_side_effect_failures_abort(tmp_path):
 
     def register():
         ctx = current_context()
-        ctx.changed(summary="+pkg")
+        ctx.changed(CallResult(changed=True, summary="+pkg"))
         ctx.side_effect(effect)
 
     add_task(base, register, name="Install")
@@ -761,7 +761,7 @@ def test_side_effects_run_in_dry_run_and_record_would_be_changes(tmp_path):
 
     def configure():
         ctx = current_context()
-        ctx.changed(summary="+conf")
+        ctx.changed(CallResult(changed=True, summary="+conf"))
         ctx.side_effect(immediate)
         ctx.side_effect(deferred)
 
@@ -789,12 +789,12 @@ def test_tag_filtering_selects_the_registering_task_and_its_side_effect(tmp_path
 
     def packages():
         ctx = current_context()
-        ctx.changed(summary="+pkg")
+        ctx.changed(CallResult(changed=True, summary="+pkg"))
         ctx.side_effect(packages_effect)
 
     def configure():
         ctx = current_context()
-        ctx.changed(summary="+conf")
+        ctx.changed(CallResult(changed=True, summary="+conf"))
         ctx.side_effect(config_effect)
 
     add_task(bundle, packages, name="Packages", tags={"packages"})
@@ -819,7 +819,7 @@ def test_side_effects_use_the_registering_bundle_context_and_vars(tmp_path):
 
     def install():
         ctx = current_context()
-        ctx.changed(summary="+pkg")
+        ctx.changed(CallResult(changed=True, summary="+pkg"))
         ctx.side_effect(effect)
 
     add_task(bundle, install, name="Install")
@@ -878,7 +878,7 @@ def test_side_effect_results_are_accessible_stored_and_bundle_local(tmp_path):
 
     def install():
         ctx = current_context()
-        ctx.changed(summary="+pkg")
+        ctx.changed(CallResult(changed=True, summary="+pkg"))
         ctx.side_effect(effect)
 
     add_task(bundle, check, name="Check")
@@ -900,7 +900,7 @@ def test_side_effect_results_are_accessible_stored_and_bundle_local(tmp_path):
 
     def register():
         ctx = current_context()
-        ctx.changed(summary="+pkg")
+        ctx.changed(CallResult(changed=True, summary="+pkg"))
         ctx.side_effect(local_effect)
 
     def check_local():
@@ -931,7 +931,7 @@ def test_nested_side_effect_registration_fails(tmp_path):
 
     def install():
         ctx = current_context()
-        ctx.changed(summary="+pkg")
+        ctx.changed(CallResult(changed=True, summary="+pkg"))
         ctx.side_effect(outer_effect)
 
     add_task(bundle, install, name="Install")
@@ -1224,7 +1224,7 @@ def test_side_effect_with_false_when_is_skipped(tmp_path):
     def install():
         ctx = current_context()
         calls.append("install")
-        ctx.changed(summary="+pkg")
+        ctx.changed(CallResult(changed=True, summary="+pkg"))
         ctx.side_effect(effect)
 
     add_task(bundle, install, name="Install")
@@ -1348,7 +1348,7 @@ def test_shared_side_effect_condition_is_evaluated_per_bundle(tmp_path):
         def install() -> None:
             ctx = current_context()
             calls.append(label)
-            ctx.changed(summary="+pkg")
+            ctx.changed(CallResult(changed=True, summary="+pkg"))
             ctx.side_effect(effect)
 
         return install

@@ -3,7 +3,7 @@ import pytest
 from kitup.errors import TaskFailed
 from kitup.modules import command
 
-from .helpers import FakeCommandRunner, FakeSudo, make_context
+from .helpers import FakeCommandRunner, FakeSudo, make_context, response
 
 
 def test_creates_guards_skip_for_present_and_broken_symlink_markers(tmp_path):
@@ -69,6 +69,7 @@ def test_successful_changed_and_unchanged_commands(tmp_path):
 
     assert result.cmd == ["true"]
     assert result.action == "command.run"
+    assert isinstance(shell_result, command.RunResult)
     assert shell_result.action == "command.shell"
     assert runner.calls[-1][0] == ["/bin/bash", "-c", "echo hello"]
 
@@ -239,3 +240,25 @@ def test_invalid_arguments_are_rejected(tmp_path):
     ):
         with pytest.raises(TaskFailed, match="must be"):
             command.run("true", **{keyword: value})
+
+
+def test_run_results_have_a_typed_schema_across_branches(tmp_path):
+    runner = FakeCommandRunner()
+    runner.responses = [response(0, "out\n")]
+    make_context(tmp_path, command=runner)
+    executed = command.run("tool", "--flag")
+
+    marker = tmp_path / "marker"
+    marker.write_text("exists")
+    make_context(tmp_path, command=FakeCommandRunner())
+    skipped = command.run("tool", creates=marker)
+
+    make_context(tmp_path, command=FakeCommandRunner(), dry_run=True)
+    dry_run = command.run("tool")
+
+    assert executed.returncode == 0
+    assert skipped.returncode is None
+    assert dry_run.returncode is None
+    for result in (executed, skipped, dry_run):
+        assert isinstance(result, command.RunResult)
+        assert result.action == "command.run"

@@ -56,10 +56,11 @@ def test_probes_stay_unprivileged_without_sudo(tmp_path):
     ]
     assert command.calls[0][1]["sudo"] is False
     assert sudo.refresh_count == 0
+    assert isinstance(result, pip.PackagesResult)
     assert result.action == "pip.packages"
     assert result.changed is False
     assert result.summary == "ensure packages are present: requests"
-    assert call_data(result) == {"added": [], "packages": ["requests"]}
+    assert call_data(result) == {"added": [], "removed": [], "packages": ["requests"], "venv": None}
 
 
 def test_present_install_scenarios(tmp_path):
@@ -73,7 +74,12 @@ def test_present_install_scenarios(tmp_path):
     assert argvs(command)[1] == ["/usr/bin/python3", "-m", "pip", "install", "requests"]
     assert result.changed is True
     assert result.summary == "+requests +urllib3"
-    assert call_data(result) == {"added": ["requests", "urllib3"], "packages": ["requests"]}
+    assert call_data(result) == {
+        "added": ["requests", "urllib3"],
+        "removed": [],
+        "packages": ["requests"],
+        "venv": None,
+    }
 
     # all requested packages are installed in one command
     command = FakeCommandRunner()
@@ -92,7 +98,12 @@ def test_present_install_scenarios(tmp_path):
     ]
     assert result.changed is True
     assert result.summary == "+requests +urllib3"
-    assert call_data(result) == {"added": ["requests", "urllib3"], "packages": ["requests", "urllib3"]}
+    assert call_data(result) == {
+        "added": ["requests", "urllib3"],
+        "removed": [],
+        "packages": ["requests", "urllib3"],
+        "venv": None,
+    }
 
     # a version mismatch is reinstalled
     command = FakeCommandRunner()
@@ -129,6 +140,7 @@ def test_present_venv_scenarios(tmp_path):
     assert result.summary == f"create venv {venv}; +requests"
     assert call_data(result) == {
         "added": ["requests"],
+        "removed": [],
         "packages": ["requests"],
         "venv": str(venv),
     }
@@ -190,7 +202,12 @@ def test_absent_reconciliation_scenarios(tmp_path):
     assert argvs(command)[1] == ["/usr/bin/python3", "-m", "pip", "uninstall", "-y", "requests"]
     assert result.changed is True
     assert result.summary == "-requests"
-    assert call_data(result) == {"removed": ["requests"], "packages": ["requests", "urllib3"]}
+    assert call_data(result) == {
+        "added": [],
+        "removed": ["requests"],
+        "packages": ["requests", "urllib3"],
+        "venv": None,
+    }
 
     # nothing installed is a no-op
     command = FakeCommandRunner()
@@ -202,7 +219,7 @@ def test_absent_reconciliation_scenarios(tmp_path):
     assert len(command.calls) == 1
     assert result.changed is False
     assert result.summary == "ensure packages are absent: requests"
-    assert call_data(result) == {"removed": [], "packages": ["requests"]}
+    assert call_data(result) == {"added": [], "removed": [], "packages": ["requests"], "venv": None}
 
     # dry run reports the removal without uninstalling
     command = FakeCommandRunner()
@@ -502,6 +519,7 @@ def test_config_set_and_absent_ini_scenarios(tmp_path):
     result = pip.config("no-cache-dir", value=True, path=path)
 
     assert path.read_text() == "[global]\ntimeout = 30\nno-cache-dir = true\n"
+    assert isinstance(result, pip.ConfigResult)
     assert result.action == "pip.config"
     assert result.changed is True
     assert result.summary == f"set no-cache-dir in [global] of {path}"
@@ -584,7 +602,7 @@ def test_config_set_and_absent_ini_scenarios(tmp_path):
     result = pip.config("find_links", "https://new", path=canonical)
 
     assert canonical.read_text() == "[global]\nfind-links = https://new\nkeep = 1\n"
-    assert result["option"] == "find-links"
+    assert result.option == "find-links"
     assert call_data(result)["ini_action"] == "replaced"
 
     # setting the same value again is unchanged, matching the canonical line
@@ -645,7 +663,7 @@ def test_config_scope_paths(tmp_path, monkeypatch):
 
     user_target = tmp_path / "xdg" / "pip" / "pip.conf"
     assert user_target.read_text() == "[global]\ntimeout = 30\n"
-    assert result["path"] == str(user_target)
+    assert result.path == str(user_target)
 
     # global scope defaults to the system-wide pip.conf
     global_target = tmp_path / "global-pip.conf"
@@ -655,7 +673,7 @@ def test_config_scope_paths(tmp_path, monkeypatch):
     result = pip.config("index-url", "https://pypi.example.com/simple", scope="global")
 
     assert global_target.read_text() == "[global]\nindex-url = https://pypi.example.com/simple\n"
-    assert result["path"] == str(global_target)
+    assert result.path == str(global_target)
 
     # site scope requires a real virtualenv
     local_sudo_context(tmp_path)
@@ -676,7 +694,7 @@ def test_config_scope_paths(tmp_path, monkeypatch):
     make_venv(venv)
     result = pip.config("timeout", 30, scope="site", venv=venv)
 
-    assert result["path"] == str(venv / "pip.conf")
+    assert result.path == str(venv / "pip.conf")
     assert (venv / "pip.conf").read_text() == "[global]\ntimeout = 30\n"
 
 
@@ -757,4 +775,33 @@ def test_created_venv_with_no_pending_packages_reports_the_creation(tmp_path):
 
     assert result.changed is True
     assert result.summary == f"create venv {created}"
-    assert call_data(result) == {"added": [], "packages": ["pip"], "venv": str(created)}
+    assert call_data(result) == {"added": [], "removed": [], "packages": ["pip"], "venv": str(created)}
+
+
+def test_packages_results_have_a_typed_schema_across_branches(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = [report(["requests"]), response(0), report([])]
+    make_context(tmp_path, command=command)
+    installed = pip.packages(["requests"])
+
+    command = FakeCommandRunner()
+    command.responses = [report([])]
+    make_context(tmp_path, command=command)
+    kept = pip.packages(["requests"])
+
+    command = FakeCommandRunner()
+    command.responses = [listing(["requests"]), response(0), listing([])]
+    make_context(tmp_path, command=command)
+    removed = pip.packages(["requests"], state="absent")
+
+    command = FakeCommandRunner()
+    command.responses = [listing([])]
+    make_context(tmp_path, command=command)
+    already_absent = pip.packages(["requests"], state="absent")
+
+    assert installed.venv is None
+    assert installed.removed == []
+    assert removed.added == []
+    for result in (installed, kept, removed, already_absent):
+        assert isinstance(result, pip.PackagesResult)
+        assert result.action == "pip.packages"

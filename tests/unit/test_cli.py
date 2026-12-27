@@ -31,9 +31,9 @@ def fake_facts(monkeypatch):
     )
 
 
-def task_source(name, *, tags="", body="ctx.changed(summary='ran')"):
+def task_source(name, *, tags="", body="ctx.changed(CallResult(changed=True, summary='ran'))"):
     decorator = f"@task(tags={{{tags!r}}})" if tags else "@task"
-    return f"from kitup import ctx, task\n\n{decorator}\ndef {name}():\n    {body}\n"
+    return f"from kitup import CallResult, ctx, task\n\n{decorator}\ndef {name}():\n    {body}\n"
 
 
 def test_apply_uses_discovered_vars(tmp_path, capsys):
@@ -44,10 +44,11 @@ def test_apply_uses_discovered_vars(tmp_path, capsys):
         bundles={
             "base": """
             from kitup import ctx, task
+            from kitup.results import CallResult
 
             @task
             def show():
-                ctx.changed(summary=f"value={ctx.vars.VALUE}")
+                ctx.changed(CallResult(changed=True, summary=f"value={ctx.vars.VALUE}"))
             """
         },
     )
@@ -177,13 +178,13 @@ def test_apply_honors_dry_run(tmp_path, capsys):
             "base": f"""
             from pathlib import Path
 
-            from kitup import ctx, task
+            from kitup import CallResult, ctx, task
 
             @task
             def write_marker():
                 if not ctx.dry_run:
                     Path({str(marker)!r}).write_text("applied")
-                ctx.changed(summary="write marker")
+                ctx.changed(CallResult(changed=True, summary="write marker"))
             """
         },
     )
@@ -205,18 +206,19 @@ def test_apply_tag_filters(tmp_path, capsys):
         bundles={
             "base": """
             from kitup import ctx, task
+            from kitup.results import CallResult
 
             @task(tags={'packages'})
             def packages():
-                ctx.changed(summary="packages")
+                ctx.changed(CallResult(changed=True, summary="packages"))
 
             @task(tags={'config'})
             def config():
-                ctx.changed(summary="config")
+                ctx.changed(CallResult(changed=True, summary="config"))
 
             @task(tags={'docs'})
             def docs():
-                ctx.changed(summary="docs")
+                ctx.changed(CallResult(changed=True, summary="docs"))
             """
         },
     )
@@ -242,9 +244,9 @@ def test_bundle_filters_support_include_exclude_comma_and_repeated_values(tmp_pa
     make_project(
         tmp_path,
         bundles={
-            "base": task_source("base_task", body="ctx.changed(summary='base')"),
-            "desktop": task_source("desktop_task", body="ctx.changed(summary='desktop')"),
-            "gaming": task_source("gaming_task", body="ctx.changed(summary='gaming')"),
+            "base": task_source("base_task", body="ctx.changed(CallResult(changed=True, summary='base'))"),
+            "desktop": task_source("desktop_task", body="ctx.changed(CallResult(changed=True, summary='desktop'))"),
+            "gaming": task_source("gaming_task", body="ctx.changed(CallResult(changed=True, summary='gaming'))"),
         },
     )
 
@@ -356,10 +358,11 @@ def test_var_filters_select_merged_values(tmp_path, capsys):
         bundles={
             "base": """
             from kitup import ctx, task
+            from kitup.results import CallResult
 
             @task
             def show():
-                ctx.changed(summary=f"value={ctx.vars.VALUE}")
+                ctx.changed(CallResult(changed=True, summary=f"value={ctx.vars.VALUE}"))
             """
         },
     )
@@ -391,8 +394,8 @@ def test_preset_sets_options_and_real_cli_overrides_them(tmp_path, capsys):
         tmp_path,
         preset={"laptop": "--include-bundles desktop\n"},
         bundles={
-            "base": task_source("base_task", body="ctx.changed(summary='base')"),
-            "desktop": task_source("desktop_task", body="ctx.changed(summary='desktop')"),
+            "base": task_source("base_task", body="ctx.changed(CallResult(changed=True, summary='base'))"),
+            "desktop": task_source("desktop_task", body="ctx.changed(CallResult(changed=True, summary='desktop'))"),
         },
     )
 
@@ -524,14 +527,15 @@ def test_side_effects_are_listed_on_apply_and_hidden_from_list(tmp_path, capsys)
         bundles={
             "base": """
             from kitup import ctx, side_effect, task
+            from kitup.results import CallResult
 
             @side_effect(one_shot=False)
             def reload_nginx():
-                ctx.changed(summary="+reloaded")
+                ctx.changed(CallResult(changed=True, summary="+reloaded"))
 
             @task
             def configure_nginx():
-                ctx.changed(summary="+conf")
+                ctx.changed(CallResult(changed=True, summary="+conf"))
                 ctx.side_effect(reload_nginx)
             """
         },
@@ -632,10 +636,10 @@ def test_apply_with_missing_preset_file_is_exit_2(tmp_path, capsys):
 
 def make_external_bundle(root, name, *, summary=None):
     folder = root / name
-    text = summary or f"ctx.changed(summary='ran {name}')"
+    text = summary or f"ctx.changed(CallResult(changed=True, summary='ran {name}'))"
     write(
         folder / "tasks.py",
-        f"from kitup import ctx, task\n\n@task\ndef run_{name}():\n    {text}\n",
+        f"from kitup import CallResult, ctx, task\n\n@task\ndef run_{name}():\n    {text}\n",
     )
     return folder
 
@@ -671,11 +675,11 @@ def test_bundle_path_option_loads_external_bundles_directly_and_from_a_preset(tm
 def make_external_module(root, name):
     write(
         root / f"{name}.py",
-        f"from kitup import module\nfrom kitup.context import current_context\n\n"
+        f"from kitup import CallResult, module\nfrom kitup.context import current_context\n\n"
         f'module("{name}")\n\n\n'
         "def install():\n"
         "    ctx = current_context()\n"
-        '    return ctx.changed(summary="external module")\n',
+        '    return ctx.changed(CallResult(changed=True, summary="external module"))\n',
     )
     return root / f"{name}.py"
 
@@ -686,10 +690,11 @@ def test_files_path_option_loads_external_overlays_for_apply(tmp_path, capsys):
         bundles={
             "base": """
             from kitup import ctx, task
+            from kitup.results import CallResult
 
             @task
             def show():
-                ctx.changed(summary=(ctx.files / "message.txt").read_text().strip())
+                ctx.changed(CallResult(changed=True, summary=(ctx.files / "message.txt").read_text().strip()))
             """
         },
     )
@@ -709,11 +714,12 @@ def test_modules_path_option_loads_external_modules_for_apply_check_and_list_mod
             "base": """
             from kitup import ctx, task
             from modules import external
+            from kitup.results import CallResult
 
             @task
             def show():
                 result = external.install()
-                ctx.changed(summary=f"{result.summary}; used external")
+                ctx.changed(CallResult(changed=True, summary=f"{result.summary}; used external"))
             """
         },
     )
@@ -752,10 +758,11 @@ def test_var_file_option_accepts_paths_and_loads_after_discovered_files(tmp_path
         bundles={
             "base": """
             from kitup import ctx, task
+            from kitup.results import CallResult
 
             @task
             def show():
-                ctx.changed(summary=f"value={ctx.vars.VALUE}")
+                ctx.changed(CallResult(changed=True, summary=f"value={ctx.vars.VALUE}"))
             """
         },
     )
@@ -775,10 +782,11 @@ def test_var_filters_apply_to_extra_var_files(tmp_path, capsys):
         bundles={
             "base": """
             from kitup import ctx, task
+            from kitup.results import CallResult
 
             @task
             def show():
-                ctx.changed(summary=f"value={ctx.vars.VALUE}")
+                ctx.changed(CallResult(changed=True, summary=f"value={ctx.vars.VALUE}"))
             """
         },
     )
@@ -801,14 +809,17 @@ def test_bundle_vars_are_scoped_and_project_values_win(tmp_path, capsys):
         bundles={
             "base": {
                 "tasks.py": """
-                from kitup import ctx, task
+                from kitup import CallResult, ctx, task
 
                 @task
                 def show():
                     ctx.changed(
-                        summary=(
-                            f"base value={ctx.vars.get('VALUE', 'missing')} "
-                            f"only={ctx.vars.get('BASE_ONLY', 'none')}"
+                        CallResult(
+                            changed=True,
+                            summary=(
+                                f"base value={ctx.vars.get('VALUE', 'missing')} "
+                                f"only={ctx.vars.get('BASE_ONLY', 'none')}"
+                            ),
                         )
                     )
                 """,
@@ -817,14 +828,17 @@ def test_bundle_vars_are_scoped_and_project_values_win(tmp_path, capsys):
             "other": {
                 "main.py": "from kitup import bundle\n\nbundle(depends_on=['base'])\n",
                 "tasks.py": """
-                from kitup import ctx, task
+                from kitup import CallResult, ctx, task
 
                 @task
                 def show():
                     ctx.changed(
-                        summary=(
-                            f"other value={ctx.vars.get('VALUE', 'missing')} "
-                            f"only={ctx.vars.get('BASE_ONLY', 'none')}"
+                        CallResult(
+                            changed=True,
+                            summary=(
+                                f"other value={ctx.vars.get('VALUE', 'missing')} "
+                                f"only={ctx.vars.get('BASE_ONLY', 'none')}"
+                            ),
                         )
                     )
                 """,

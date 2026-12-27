@@ -132,6 +132,51 @@ def test_modules_do_not_hard_code_actions():
     assert not offenders, "modules must not pass action explicitly: " + ", ".join(offenders)
 
 
+def test_recording_functions_return_typed_result_dataclasses():
+    """Built-in recording methods declare typed dataclass results."""
+    offenders: list[str] = []
+    untyped: list[str] = []
+    for path in sorted(MODULES_DIR.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        result_classes = {
+            node.name
+            for node in tree.body
+            if isinstance(node, ast.ClassDef)
+            and any(isinstance(base, ast.Name) and base.id == "CallResult" for base in node.bases)
+            and any(
+                (isinstance(decorator, ast.Name) and decorator.id == "dataclass")
+                or (
+                    isinstance(decorator, ast.Call)
+                    and isinstance(decorator.func, ast.Name)
+                    and decorator.func.id == "dataclass"
+                )
+                for decorator in node.decorator_list
+            )
+        }
+        untyped.extend(
+            f"{path.relative_to(MODULES_DIR)}:{node.lineno}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "UntypedCallResult"
+        )
+        for function in tree.body:
+            if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) or function.name.startswith("_"):
+                continue
+            recording = any(
+                isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "changed"
+                for node in ast.walk(function)
+            )
+            if not recording:
+                continue
+            annotation = ast.unparse(function.returns) if function.returns is not None else ""
+            if annotation not in result_classes:
+                offenders.append(
+                    f"{path.relative_to(MODULES_DIR)}:{function.lineno}:{function.name}->{annotation or 'missing'}"
+                )
+
+    assert not offenders, "recording functions must return typed result dataclasses: " + ", ".join(offenders)
+    assert not untyped, "built-in modules must declare typed result schemas: " + ", ".join(untyped)
+
+
 def test_public_module_functions_take_no_context_parameter():
     """Public module functions retrieve the task context themselves."""
     offenders: list[str] = []

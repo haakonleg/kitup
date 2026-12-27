@@ -23,7 +23,7 @@ Set a key, or reset it to its schema default.
 
 - `schema` — schema name.
 - `key` — key name.
-- `value` — requested value (set results).
+- `value` — requested value; `None` for resets.
 
 ```python
 gsettings.key("org.gnome.desktop.interface", "color-scheme", "prefer-dark")

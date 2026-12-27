@@ -5,7 +5,7 @@ import pytest
 from kitup.errors import TaskFailed
 from kitup.utils import toml
 
-from .helpers import call_data, local_sudo_context, make_context
+from .helpers import local_sudo_context, make_context
 
 
 def lines(text: str) -> list[str]:
@@ -179,7 +179,7 @@ def test_apply_toml_key_lifecycle(tmp_path):
     result = toml.apply_toml_key(ctx, path, table=None, key="index-url", value="https://x", sudo=False)
 
     assert result.changed is False
-    assert result["toml_action"] == "unchanged"
+    assert result.toml_action == "unchanged"
     assert path.read_text(encoding="utf-8") == 'index-url = "https://x"'  # untouched
 
     # setting, replacing, and removing a key reports each action and summary
@@ -192,24 +192,22 @@ def test_apply_toml_key_lifecycle(tmp_path):
     assert path.read_text() == 'index-url = "https://x"\n'
     assert result.changed is True
     assert result.summary == f"set index-url in {path}"
-    assert call_data(result) == {
-        "path": str(path),
-        "table": None,
-        "key": "index-url",
-        "value": "https://x",
-        "toml_action": "replaced",
-    }
+    assert result.path == str(path)
+    assert result.table is None
+    assert result.key == "index-url"
+    assert result.value == "https://x"
+    assert result.toml_action == "replaced"
 
     result = toml.apply_toml_key(ctx, path, table=None, key="index-url", value="https://x", sudo=False)
     assert result.changed is False
     assert result.summary == f'ensure index-url is "https://x" in {path}'
-    assert call_data(result)["toml_action"] == "unchanged"
+    assert result.toml_action == "unchanged"
 
     result = toml.apply_toml_key(ctx, path, table=None, key="index-url", value=None, sudo=False)
     assert result.changed is True
     assert result.summary == f"remove index-url from {path}"
     assert path.read_text() == ""
-    assert call_data(result)["toml_action"] == "removed"
+    assert result.toml_action == "removed"
 
     result = toml.apply_toml_key(ctx, path, table=None, key="index-url", value=None, sudo=False)
     assert result.changed is False
@@ -223,8 +221,8 @@ def test_apply_toml_key_lifecycle(tmp_path):
     result = toml.apply_toml_key(ctx, path, table="tool.uv", key="native-tls", value=True, sudo=True)
 
     assert path.read_text() == "[tool.uv]\nnative-tls = true\n"
-    assert call_data(result)["table"] == "tool.uv"
-    assert call_data(result)["value"] is True
+    assert result.table == "tool.uv"
+    assert result.value is True
 
     # dry-run reports without writing or creating anything
     path = tmp_path / "dry.toml"
@@ -234,7 +232,7 @@ def test_apply_toml_key_lifecycle(tmp_path):
 
     assert result.changed is True
     assert not path.exists()
-    assert call_data(result)["value"] == ["a", "b"]
+    assert result.value == ["a", "b"]
 
     # removing a whole table takes its span and is idempotent
     path = tmp_path / "table.toml"
@@ -247,13 +245,11 @@ def test_apply_toml_key_lifecycle(tmp_path):
     assert path.read_text() == '[server]\nhost = "x"\n\n'
     assert result.changed is True
     assert result.summary == f"remove table [tool.uv] from {path}"
-    assert call_data(result) == {
-        "path": str(path),
-        "table": "tool.uv",
-        "key": None,
-        "value": None,
-        "toml_action": "removed",
-    }
+    assert result.path == str(path)
+    assert result.table == "tool.uv"
+    assert result.key is None
+    assert result.value is None
+    assert result.toml_action == "removed"
 
     result = toml.apply_toml_key(ctx, path, table="tool.uv", key=None, value=None, sudo=False)
     assert result.changed is False
@@ -268,11 +264,11 @@ def test_apply_toml_key_lifecycle(tmp_path):
 
     assert path.read_text() == '[project]\ndependencies = [\n    "b",\n    "c",\n]\n'
     assert result.changed is True
-    assert call_data(result)["value"] == ["b", "c"]
+    assert result.value == ["b", "c"]
 
     result = toml.apply_toml_key(ctx, path, table="project", key="dependencies", value=["b", "c"], sudo=False)
     assert result.changed is False
-    assert call_data(result)["toml_action"] == "unchanged"
+    assert result.toml_action == "unchanged"
 
 
 def test_remove_table_removes_header_span_and_dotted_declarations():

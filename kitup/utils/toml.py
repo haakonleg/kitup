@@ -10,17 +10,18 @@ import json
 import re
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal, NamedTuple
 
 from ..context import TaskContext
 from ..errors import TaskFailed
-from ..results import CallResult
 from . import file_actions
 from .text import line_body
 from .validation import has_control_characters, require_text
 
-type TomlValue = str | bool | int | float | Iterable[str]
+type TomlValue = str | bool | int | float | Sequence[str]
+type NormalizedTomlValue = str | bool | int | float | list[str] | None
 type _KeyAction = Literal["added", "replaced", "unchanged"]
 # One TOML key or table name as components.
 type _KeyParts = tuple[str, ...]
@@ -266,6 +267,19 @@ def _set_array_scanned(
     return new_lines, "added"
 
 
+@dataclass(frozen=True, slots=True)
+class TomlOutcome:
+    """Outcome and payload of a TOML edit before module result composition."""
+
+    changed: bool
+    summary: str
+    path: str
+    table: str | None
+    key: str | None
+    value: NormalizedTomlValue
+    toml_action: str
+
+
 def apply_toml_key(
     ctx: TaskContext,
     target: Path,
@@ -276,13 +290,13 @@ def apply_toml_key(
     sudo: bool,
     create: bool = True,
     rendered: str | None = None,
-) -> CallResult:
-    """Apply one TOML edit to ``target`` and return the call.
+) -> TomlOutcome:
+    """Apply one TOML edit to ``target`` and return the outcome.
 
     ``value=None`` removes ``key``, or the whole ``table`` when ``key`` is also
     ``None``. ``rendered`` avoids rendering twice. Sequence values keep an
     existing array's layout. Missing files are created unless ``create=False``.
-    The caller records the returned call with ``ctx.changed``.
+    The caller composes and records its module result with ``ctx.changed``.
     """
     snapshot = file_actions.read_snapshot(ctx, target, sudo=sudo)
     exists = snapshot.info is not None
@@ -291,10 +305,7 @@ def apply_toml_key(
     text = snapshot.text(target)
     lines = split_lines(text)
     where = f"[{table}] of {target}" if table is not None else str(target)
-    stored: object = value
-    if isinstance(value, Sequence) and not isinstance(value, str):
-        stored = list(value)
-    data: dict[str, Any] = {"path": str(target), "table": table, "key": key, "value": stored}
+    stored: NormalizedTomlValue = list(value) if isinstance(value, Sequence) and not isinstance(value, str) else value
 
     new_lines: list[str]
     toml_action: str
@@ -323,22 +334,36 @@ def apply_toml_key(
 
     if new_lines == lines:
         # the editor made no change; never rewrite just to add a trailing newline
-        data["toml_action"] = "unchanged"
-        return CallResult(changed=False, summary=unchanged_summary, **data)
+        return TomlOutcome(
+            changed=False,
+            summary=unchanged_summary,
+            path=str(target),
+            table=table,
+            key=key,
+            value=stored,
+            toml_action="unchanged",
+        )
     new_text = "".join(new_lines)
     if new_text and not new_text.endswith("\n"):
         new_text += newline_of(lines)
-    data["toml_action"] = toml_action
     if not exists:
         file_actions.ensure_parent(ctx, target, sudo=sudo)
-    return file_actions.apply_text(
+    outcome = file_actions.apply_text(
         ctx,
         target,
         new_text,
         snapshot=snapshot,
         summary=summary,
-        data=data,
         sudo=sudo,
+    )
+    return TomlOutcome(
+        changed=outcome.changed,
+        summary=outcome.summary,
+        path=str(target),
+        table=table,
+        key=key,
+        value=stored,
+        toml_action=toml_action,
     )
 
 

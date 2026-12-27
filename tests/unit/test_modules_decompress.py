@@ -111,6 +111,7 @@ def test_archive_extracts_and_is_idempotent(tmp_path, compression):
     assert os.readlink(dest / "app/link") == "bin/run"
     assert len(ctx.changes) == 1
     call = ctx.changes[0]
+    assert isinstance(call, decompress.ArchiveResult)
     assert call.action == "decompress.archive"
     assert call.src == str(tar_archive)
     assert call.dest == str(dest)
@@ -739,6 +740,7 @@ def test_file_decompresses_and_is_idempotent(tmp_path):
         assert dest.read_bytes() == b"payload\n"
         assert stat.S_IMODE(dest.stat().st_mode) == 0o644
         assert len(ctx.changes) == 1
+        assert isinstance(ctx.changes[0], decompress.FileResult)
         assert ctx.changes[0].action == "decompress.file"
         assert ctx.changes[0].dest == str(dest)
         assert ctx.changes[0].src == str(source)

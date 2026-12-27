@@ -372,28 +372,17 @@ class TaskContext:
         """Fail the current task with the given reason."""
         raise TaskFailed(reason)
 
-    @overload
-    def changed(self, result: CallResult) -> CallResult: ...
-
-    @overload
-    def changed(self, *, changed: bool = True, summary: str, **data: Any) -> CallResult: ...
-
-    def changed(
-        self, result: CallResult | None = None, *, changed: bool = True, summary: str = "", **data: Any
-    ) -> CallResult:
+    def changed[ResultT: CallResult](self, result: ResultT) -> ResultT:
         """Record one module-level call for the current task and return it.
 
-        Pass an existing ``CallResult`` or keyword data to build one. The
-        action is inferred from the calling function: a module registered with
-        :func:`kitup.module` yields ``"<module>.<function>"``, while task code
-        gets ``task.<function name>``. Pass a ``CallResult`` with an explicit
+        The action is inferred from the calling function: a module registered
+        with :func:`kitup.module` yields ``"<module>.<function>"``, while task
+        code gets ``task.<function name>``. Pass a result with an explicit
         action to override it.
         """
         frame = sys._getframe(1)
-        if result is None:
-            result = CallResult(action=self._default_action(frame), changed=changed, summary=summary, **data)
-        elif not result.action:
-            result["action"] = self._default_action(frame)
+        if not result.action:
+            result.action = self._default_action(frame)
         self._calls.append(result)
         return result
 

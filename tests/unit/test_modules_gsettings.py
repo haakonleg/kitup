@@ -3,7 +3,15 @@ import pytest
 from kitup.errors import TaskFailed
 from kitup.modules import gsettings
 
-from .helpers import DEFAULT_PARSABLE_ENV, FakeCommandRunner, FakeSudo, argvs, call_data, make_context, response
+from .helpers import (
+    DEFAULT_PARSABLE_ENV,
+    FakeCommandRunner,
+    FakeSudo,
+    argvs,
+    call_data,
+    make_context,
+    response,
+)
 from .test_utils_gvariant import VALUE_CASES
 
 
@@ -25,6 +33,7 @@ def test_native_values_are_formatted_and_idempotent(tmp_path, value, text, canon
 
     result = gsettings.key("org.example", "example", value)
 
+    assert isinstance(result, gsettings.KeyResult)
     assert result.changed is False
     assert ctx.changes == []
     assert argvs(command) == [
@@ -185,6 +194,7 @@ def test_absent_resets_the_key_or_noops_at_the_schema_default(tmp_path):
     assert call_data(ctx.changes[0]) == {
         "schema": "org.example",
         "key": "theme",
+        "value": None,
     }
     assert ctx.changes[0].action == "gsettings.key"
     assert ctx.changes[0].summary == "reset org.example theme"
@@ -277,3 +287,32 @@ def test_variant_text_is_validated():
         gsettings.variant("  ")
     with pytest.raises(TaskFailed, match="must not contain NUL"):
         gsettings.variant("<42\x00>")
+
+
+def test_key_results_have_a_typed_schema_across_branches(tmp_path):
+    command = FakeCommandRunner()
+    command.responses = responses("'dark'", "'light'", real_set=True)
+    make_context(tmp_path, command=command)
+    set_changed = gsettings.key("org.example", "theme", "dark")
+
+    command = FakeCommandRunner()
+    command.responses = responses("'dark'", "'dark'")
+    make_context(tmp_path, command=command)
+    set_unchanged = gsettings.key("org.example", "theme", "dark")
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, "'dark'\n"), response(0, "'default'\n"), response(0)]
+    make_context(tmp_path, command=command)
+    reset_changed = gsettings.key("org.example", "theme", state="absent")
+
+    command = FakeCommandRunner()
+    command.responses = [response(0, "'default'\n"), response(0, "'default'\n")]
+    make_context(tmp_path, command=command)
+    reset_unchanged = gsettings.key("org.example", "theme", state="absent")
+
+    assert set_changed.value == "dark"
+    assert reset_changed.value is None
+    assert reset_unchanged.value is None
+    for result in (set_changed, set_unchanged, reset_changed, reset_unchanged):
+        assert isinstance(result, gsettings.KeyResult)
+        assert result.action == "gsettings.key"

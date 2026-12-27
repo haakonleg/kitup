@@ -1,6 +1,7 @@
 """Flatpak remote repository and package management."""
 
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 
 from ..context import TaskContext, current_context
 from ..errors import TaskFailed
@@ -24,9 +25,27 @@ from ..utils.validation import (
 module("flatpak", "Flatpak remotes, applications, and runtimes.")
 
 
+@dataclass(slots=True, kw_only=True)
+class RemoteResult(CallResult):
+    """Result of ``flatpak.remote``."""
+
+    remote: str = ""
+    scope: str = ""
+    url: str | None = None
+
+
+@dataclass(slots=True, kw_only=True)
+class PackagesResult(CallResult):
+    """Result of ``flatpak.packages``."""
+
+    scope: str = ""
+    added: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+
+
 def remote(
     name: str, url: str | None = None, *, state: State = "present", scope: str = "system", gpg_verify: bool = True
-) -> CallResult:
+) -> RemoteResult:
     """Ensure a Flatpak remote repository is present or absent."""
     ctx = current_context()
     require_state(state, "flatpak")
@@ -40,9 +59,11 @@ def remote(
             raise TaskFailed("flatpak remote URL is required when state is present")
         require_text(url, "flatpak remote URL")
         if name in _remote_names(ctx, flag):
-            return ctx.changed(changed=False, summary=f"ensure remote {name}", remote=name, url=url, scope=scope)
+            return ctx.changed(
+                RemoteResult(changed=False, summary=f"ensure remote {name}", remote=name, url=url, scope=scope)
+            )
 
-        call = CallResult(changed=True, summary=f"add remote {name}", remote=name, url=url, scope=scope)
+        call = RemoteResult(changed=True, summary=f"add remote {name}", remote=name, url=url, scope=scope)
         if ctx.dry_run:
             return ctx.changed(call)
         command = [
@@ -58,9 +79,11 @@ def remote(
         return ctx.changed(call)
 
     if name not in _remote_names(ctx, flag):
-        return ctx.changed(changed=False, summary=f"ensure remote {name} is absent", remote=name, scope=scope)
+        return ctx.changed(
+            RemoteResult(changed=False, summary=f"ensure remote {name} is absent", remote=name, scope=scope)
+        )
 
-    call = CallResult(changed=True, summary=f"remove remote {name}", remote=name, scope=scope)
+    call = RemoteResult(changed=True, summary=f"remove remote {name}", remote=name, scope=scope)
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run(_flatpak(ctx), "remote-delete", flag, name, sudo=scope == "system")
@@ -69,7 +92,7 @@ def remote(
 
 def packages(
     names: Iterable[str] | str, *, state: State = "present", scope: str = "system", remote: str | None = None
-) -> CallResult:
+) -> PackagesResult:
     """Ensure Flatpak applications or runtimes are present or absent."""
     ctx = current_context()
     require_state(state, "flatpak")
@@ -92,12 +115,13 @@ def packages(
         missing = [name for name in wanted if not _matching_refs(name, installed)]
         if not missing:
             return ctx.changed(
-                changed=False,
-                summary="ensure flatpaks are present: " + " ".join(wanted),
-                added=[],
-                scope=scope,
+                PackagesResult(
+                    changed=False,
+                    summary="ensure flatpaks are present: " + " ".join(wanted),
+                    scope=scope,
+                )
             )
-        call = CallResult(changed=True, summary=format_items(missing, sign="+"), added=missing, scope=scope)
+        call = PackagesResult(changed=True, summary=format_items(missing, sign="+"), added=missing, scope=scope)
         if ctx.dry_run:
             return ctx.changed(call)
         command = [
@@ -120,13 +144,14 @@ def packages(
     present = [name for name in wanted if _matching_refs(name, installed)]
     if not present:
         return ctx.changed(
-            changed=False,
-            summary="ensure flatpaks are absent: " + " ".join(wanted),
-            removed=[],
-            scope=scope,
+            PackagesResult(
+                changed=False,
+                summary="ensure flatpaks are absent: " + " ".join(wanted),
+                scope=scope,
+            )
         )
     targets = unique_strings(ref for name in present for ref in _matching_refs(name, installed))
-    call = CallResult(changed=True, summary=format_items(targets, sign="-"), removed=targets, scope=scope)
+    call = PackagesResult(changed=True, summary=format_items(targets, sign="-"), removed=targets, scope=scope)
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run(_flatpak(ctx), "uninstall", "-y", "--noninteractive", flag, *targets, sudo=scope == "system")

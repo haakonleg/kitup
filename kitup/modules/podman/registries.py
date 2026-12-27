@@ -1,6 +1,7 @@
 """Podman registry drop-ins and registry authentication."""
 
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...context import TaskContext, current_context
@@ -29,6 +30,14 @@ from .common import (
 )
 
 
+@dataclass(slots=True, kw_only=True)
+class RegistryResult(CallResult):
+    """Result of ``podman.registry``."""
+
+    path: str = ""
+    registry: str = ""
+
+
 def registry(
     name: str,
     *,
@@ -41,7 +50,7 @@ def registry(
     scope: str = "system",
     path: str | Path | None = None,
     mode: int | str | None = 0o644,
-) -> CallResult:
+) -> RegistryResult:
     """Ensure a ``registries.conf.d`` drop-in exists or is absent.
 
     The parent directory must already exist in a real run; create it with
@@ -59,18 +68,18 @@ def registry(
     target = _registry_path(name, scope=scope, path=path)
     if state == "absent":
         info = file_actions.stat(ctx, target, sudo=sudo)
+        outcome = file_actions.remove(
+            ctx,
+            target,
+            info,
+            force=False,
+            sudo=sudo,
+            summary=f"remove registry {name} from {target}",
+            unchanged_summary=f"ensure registry {name} is absent from {target}",
+            allow_directory=False,
+        )
         return ctx.changed(
-            file_actions.remove(
-                ctx,
-                target,
-                info,
-                force=False,
-                sudo=sudo,
-                summary=f"remove registry {name} from {target}",
-                unchanged_summary=f"ensure registry {name} is absent from {target}",
-                data={"path": str(target), "registry": name},
-                allow_directory=False,
-            )
+            RegistryResult(changed=outcome.changed, summary=outcome.summary, path=str(target), registry=name)
         )
 
     if location is None or not location.strip():
@@ -87,20 +96,28 @@ def registry(
         blocked=blocked,
         mirrors=wanted_mirrors,
     )
-    return ctx.changed(
-        file_actions.apply_bytes(
-            ctx,
-            target,
-            content.encode(),
-            mode=mode,
-            owner=None,
-            group=None,
-            summary=f"write registry {name} to {target}",
-            unchanged_summary=f"ensure registry {name} in {target}",
-            data={"path": str(target), "registry": name},
-            sudo=sudo,
-        )
+    outcome = file_actions.apply_bytes(
+        ctx,
+        target,
+        content.encode(),
+        mode=mode,
+        owner=None,
+        group=None,
+        summary=f"write registry {name} to {target}",
+        unchanged_summary=f"ensure registry {name} in {target}",
+        sudo=sudo,
     )
+    return ctx.changed(
+        RegistryResult(changed=outcome.changed, summary=outcome.summary, path=str(target), registry=name)
+    )
+
+
+@dataclass(slots=True, kw_only=True)
+class LoginResult(CallResult):
+    """Result of ``podman.login``."""
+
+    registry: str = ""
+    username: str = ""
 
 
 def login(
@@ -112,7 +129,7 @@ def login(
     tls_verify: bool | None = None,
     force: bool = False,
     sudo: bool = False,
-) -> CallResult:
+) -> LoginResult:
     """Log in to a container registry using a password from stdin."""
     ctx = current_context()
     require_text(registry, "registry")
@@ -130,13 +147,15 @@ def login(
     podman_command = podman(ctx)
     if not force and _login_status(ctx, podman_command, registry, authfile_args=authfile_args, sudo=sudo) == username:
         return ctx.changed(
-            changed=False,
-            summary=f"ensure login to {registry} as {username}",
-            registry=registry,
-            username=username,
+            LoginResult(
+                changed=False,
+                summary=f"ensure login to {registry} as {username}",
+                registry=registry,
+                username=username,
+            )
         )
 
-    call = CallResult(changed=True, summary=f"login to {registry} as {username}", registry=registry, username=username)
+    call = LoginResult(changed=True, summary=f"login to {registry} as {username}", registry=registry, username=username)
     if ctx.dry_run:
         return ctx.changed(call)
     command = [podman_command, "login", f"--username={username}", "--password-stdin", *authfile_args]
@@ -147,7 +166,14 @@ def login(
     return ctx.changed(call)
 
 
-def logout(registry: str, *, authfile: str | Path | None = None, sudo: bool = False) -> CallResult:
+@dataclass(slots=True, kw_only=True)
+class LogoutResult(CallResult):
+    """Result of ``podman.logout``."""
+
+    registry: str = ""
+
+
+def logout(registry: str, *, authfile: str | Path | None = None, sudo: bool = False) -> LogoutResult:
     """Log out of a container registry."""
     ctx = current_context()
     require_text(registry, "registry")
@@ -157,9 +183,9 @@ def logout(registry: str, *, authfile: str | Path | None = None, sudo: bool = Fa
 
     podman_command = podman(ctx)
     if _login_status(ctx, podman_command, registry, authfile_args=authfile_args, sudo=sudo) is None:
-        return ctx.changed(changed=False, summary=f"ensure logout from {registry}", registry=registry)
+        return ctx.changed(LogoutResult(changed=False, summary=f"ensure logout from {registry}", registry=registry))
 
-    call = CallResult(changed=True, summary=f"logout from {registry}", registry=registry)
+    call = LogoutResult(changed=True, summary=f"logout from {registry}", registry=registry)
     if ctx.dry_run:
         return ctx.changed(call)
     ctx.run(podman_command, "logout", *authfile_args, registry, sudo=sudo)

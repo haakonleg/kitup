@@ -38,6 +38,7 @@ def test_unit_noop_enable_start_and_idempotency(tmp_path):
     first = systemd.unit("sshd.service", enabled=True, state="started")
 
     assert first.changed is True
+    assert isinstance(first, systemd.UnitResult)
     assert argvs(command) == [
         show_argv("sshd.service"),
         ["systemctl", "enable", "sshd.service"],
@@ -52,6 +53,7 @@ def test_unit_noop_enable_start_and_idempotency(tmp_path):
 
     assert argvs(command)[3:] == [show_argv("sshd.service")]
     assert second.changed is False
+    assert isinstance(second, systemd.UnitResult)
     assert second.summary == "ensure sshd.service is enabled and started"
 
 
@@ -112,6 +114,8 @@ def test_dry_run_does_not_enable_or_start(tmp_path):
 
     assert argvs(command) == [show_argv("sshd.service")]
     assert result.changed is True
+    assert isinstance(result, systemd.UnitResult)
+    assert result.action == "systemd.unit"
     assert result.summary == "enabled sshd.service; started sshd.service"
     assert call_data(result) == {
         "unit": "sshd.service",
@@ -128,16 +132,19 @@ def test_daemon_reload_dry_run_and_real_change(tmp_path):
 
     assert argvs(command) == []
     assert result.changed is True
+    assert isinstance(result, systemd.DaemonReloadResult)
+    assert result.action == "systemd.daemon_reload"
     assert result.summary == "would reload systemd (system)"
     assert call_data(result) == {"scope": "system"}
 
     command = FakeCommandRunner()
     ctx = make_context(tmp_path, command=command)
 
-    systemd.daemon_reload()
+    result = systemd.daemon_reload()
 
     assert command.calls[0][0] == ["systemctl", "daemon-reload"]
     assert len(ctx.changes) == 1
+    assert isinstance(result, systemd.DaemonReloadResult)
     assert ctx.changes[0].action == "systemd.daemon_reload"
     assert call_data(ctx.changes[0]) == {"scope": "system"}
 
